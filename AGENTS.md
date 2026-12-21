@@ -9,8 +9,10 @@ same parsed declarations. Add named cases to the catalog and prefer
 explicit argv and expected results. Avoid shell evaluation and never infer
 a test from an unregistered file. Keep repository policies in their plans.
 
-From this directory run `./bootstrap` to build the first executable.
-Run `out/jbuild test --list`, `out/jbuild test` and a consumer's selected
-case. From the workspace root use `jbuild/out/jbuild build` and
-`jbuild/out/jbuild test` to exercise the projects together. Document any
-syntax change in both README files.
+Use `./bootstrap` if the executable needs rebuilding. Check the affected
+catalog entries with `out/jbuild test --show GROUP/CASE` and run focused
+cases plus a relevant consumer. CI runs the full suite. Do not repeat
+full suites or release builds locally unless explicitly requested or
+debugging a specific failure. After an authorized push, report the commit,
+local results and Actions link without waiting for CI or polling it unless
+explicitly asked. Document syntax changes in both README files.

@@ -11,7 +11,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop
-        ref: 5bdcf46855c8a22b68ffc9ae6214f1ff603d8ec7
+        ref: b75c3203f24778ac82732a4a0ab280fc83206833
         # The compiler, jbuild API and Script runtime have independent locks.
         fetch-depth: 0
         path: out/tools/jihoop
@@ -28,7 +28,7 @@ runs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop-script
-        ref: 6feb6fb1d60bd34fc870f3f12d6593e5474b2543
+        ref: 287572aef5380b756695cbd5220fb11b99e787a4
         path: out/tools/jihoop-script
         persist-credentials: false
     - name: Stage the pinned Script runtime and both standard libraries
@@ -37,12 +37,6 @@ runs:
       run: |
         cd out/tools/jihoop-script
         (cd compiler && jihoop fetch --local jihoop ../../jihoop)
-        # This published revision predates build.jbuild. Use its compiler
-        # entry directly until the Script pin includes the project plan.
-        mkdir -p out/bin out/lib
-        cp -R ../jihoop/lib/std ../jihoop/lib/libjihoop out/lib/
-        cp -R lib/std out/lib/
-        JIHOOP_LIB="$PWD/out/lib" jbuild build --offline -O3 compiler/main.jhp -o out/bin/jihoop-script
-        ln -sfn ../docs out/docs
+        env -u JIHOOP jbuild build
         echo "$PWD/out/bin" >> "$GITHUB_PATH"
         echo "JIHOOP_SCRIPT=$PWD/out/bin/jihoop-script" >> "$GITHUB_ENV"
