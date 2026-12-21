@@ -1,0 +1,71 @@
+group tables "Readable rows with shared setup, explicit arguments and strict expectations" {
+    before { cwd "${tmp}" }
+
+    test arguments "Keep source, literal argument strings and binary input distinct" {
+        write "build.jbuild" `group samples "Rows" {
+    before { cwd "${tmp}" }
+    each {
+        write "literal" source
+        exec "printf" "%s|%s|%s" "${source}" args expect
+    }
+    case ko "Print literal input" "${tmp}" "한 글" "" stdout "${tmp}|한 글|"
+}`
+        exec "${self}" "test" "samples/ko"
+        contains "1 passed, 0 failed"
+    }
+    test strict "Require omitted table streams to be empty" {
+        write "build.jbuild" `group samples "Rows" {
+    each { exec "echo" "${source}" expect }
+    case one "Unexpected output" "anything"
+}`
+        exec "${self}" "test"
+        status 1 diagnostic "expected stdout \"\""
+        contains "Failed tests\n  samples/one"
+    }
+    test bytes "Preserve valid Unicode and escape invalid bytes in the JSON catalog" {
+        write "build.jbuild" `group samples "Rows" {
+    each { exec "cat" expect }
+    case bytes "Non-text" "한글" stdin "\0\xff" stdout "\0\xff" timeout 3
+}`
+        exec "${self}" "test" "--json"
+        contains `"source":"한글","args":[],"status":0,"timeout":3,"stdin":"\u0000\u00ff","stdout":"\u0000\u00ff","stderr":""`
+        exec "${self}" "test"
+        contains "1 passed, 0 failed"
+    }
+    test status "Match explicit negative cases with diagnostic substrings" {
+        write "build.jbuild" `group samples "Rows" {
+    each { exec "sh" "-c" "${source}" expect }
+    case failure "Tell the user what failed" "echo bad-input >&2; exit 8" status 8 diagnostic "bad"
+}`
+        exec "${self}" "test"
+        contains "1 passed, 0 failed"
+    }
+    test fixture "Show the build, nested fixtures, table command and source without running setup" {
+        write "build.jbuild" `build { exec "touch" "built" }
+fixture base { needs build clearenv env "LANG" "C" }
+fixture more { use base env "MODE" "test" }
+group samples "Rows" {
+    before { use more }
+    each { exec "/usr/bin/printenv" "${source}" expect }
+    case mode "Get mode" "MODE" stdout "test\n"
+}`
+        exec "${self}" "test" "--show" "samples/mode" contains `build { exec "touch" "built" }`
+        exec "${self}" "test" "--show" "samples/mode" contains "fixture base"
+        exec "test" "!" "-e" "built"
+        exec "${self}" "test" "samples"
+        exec "test" "-e" "built"
+    }
+    test multiline "Dedent a raw block with empty lines, indentation and backticks" {
+        write "block" """
+            First `quoted`
+
+              Last
+            """
+        exec "cat" "block"
+        stdout "First `quoted`\n\n  Last\n"
+    }
+    test escape "Escape variables in argv and leave expected strings literal" {
+        exec "printf" "%s" "$${root} and $${unknown}"
+        stdout "${root} and ${unknown}"
+    }
+}

@@ -1,0 +1,54 @@
+group workspace "Select members, groups and named cases across a workspace" {
+    before {
+        cwd "${tmp}"
+        exec "mkdir" ".github" "first" "two words"
+        write ".github/build.jbuild" `member first "../first"
+member second "../two words"
+member absent "../absent" optional
+group local "Integration" { test root "Workspace" { exec "touch" "root" } }`
+        write "first/build.jbuild" `group common "Commands" {
+    test one "First case" { exec "touch" "ran" }
+}
+group extras "Opt in" optional { test extra "Extra case" { exec "touch" "extra" } }`
+        write "two words/build.jbuild" `group common "Checks" {
+    test one "Second case" { exec "touch" "ran" }
+}`
+    }
+    test catalog "Find a sibling workspace and show unambiguous source locations" {
+        exec "${self}" "test" "--list"
+        contains "second:common/one  Second case  (two words/build.jbuild:2)"
+        exec "${self}" "test" "--groups"
+        contains "4 tests in 4 groups (1 optional)"
+        exec "${self}" "test" "--list" "first"
+        contains "first:extras/extra"
+        exec "test" "!" "-e" "first/ran"
+        exec "test" "!" "-e" ".github/out"
+    }
+    test select "Choose one member and skip its optional cases" {
+        exec "${self}" "test" "first" "first:common/one"
+        contains "1 passed, 0 failed"
+        exec "test" "-e" "first/ran"
+        exec "test" "!" "-e" "first/extra"
+        exec "test" "!" "-e" "two words/ran"
+        exec "test" "!" "-e" ".github/root"
+    }
+    test across "Select the same group across members and deduplicate overlapping choices" {
+        exec "${self}" "test" ":common" ":common/one" "second:common"
+        contains "2 passed, 0 failed"
+        exec "test" "-e" "first/ran"
+        exec "test" "-e" "two words/ran"
+        exec "test" "!" "-e" ".github/root"
+    }
+    test invalid "Reject a bad selector before any project creates a file" {
+        exec "${self}" "test" "local" "first:common" "second:missing"
+        status 2 diagnostic "unknown group or test: second:missing"
+        exec "test" "!" "-e" "first/ran"
+        exec "test" "!" "-e" ".github/root"
+    }
+    test all "Run optional groups when explicitly requested" {
+        exec "${self}" "test" "--all"
+        contains "4 passed, 0 failed"
+        exec "test" "-e" "first/extra"
+        exec "test" "-e" ".github/root"
+    }
+}

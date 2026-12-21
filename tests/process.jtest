@@ -1,0 +1,59 @@
+group process "Argument boundaries, streams and failure reporting" {
+    test argv "Preserve spaces, empty arguments, Unicode and metacharacters" {
+        exec "printf" "<%s>\n" "a b" "" "안녕" "$(false)" "; exit 1" "*"
+        stdout "<a b>\n<>\n<안녕>\n<$(false)>\n<; exit 1>\n<*>\n"
+        stderr ""
+    }
+    test binary "Compare embedded NUL and non-UTF-8 bytes without truncating" {
+        exec "cat"
+        stdin "one\0two\xff"
+        stdout "one\0two\xff"
+        stderr ""
+    }
+    test closed "Capture streams when a caller has closed standard descriptors" {
+        cwd "${tmp}"
+        write "build.jbuild" `group streams "Closed stdin" {
+    test pipe "Restore streams" { exec "cat" stdin "안녕" stdout "안녕" stderr "" }
+}`
+        exec "sh" "-c" `exec "$1" test <&-` "sh" "${self}"
+        contains "1 passed, 0 failed"
+        exec "sh" "-c" `exec "$1" test <&- >&- 2>&-` "sh" "${self}"
+    }
+    test failure "Report the failing ID, expected and actual output, then continue" {
+        cwd "${tmp}"
+        write "build.jbuild" `group a "CLI" {
+    test wrong "Wrong output" { exec "printf" "actual" stdout "expected" }
+    test right "Next case" { exec "true" }
+}`
+        exec "${self}" "test"
+        status 1
+        contains "1 passed, 1 failed, 2 total"
+        diagnostic "expected stdout \"expected\""
+    }
+    test missing "An unavailable executable cannot satisfy an expected exit 127" {
+        cwd "${tmp}"
+        write "build.jbuild" `group a "CLI" { test missing "Bad command" { exec "./missing" status 127 } }`
+        exec "${self}" "test"
+        status 1
+        diagnostic "cannot execute ./missing"
+    }
+    test timeout "A timed out process fails the case" {
+        cwd "${tmp}"
+        write "build.jbuild" `group a "CLI" { test time "Timeout" { exec "sleep" "10" timeout 1 } }`
+        exec "${self}" "test"
+        timeout 4
+        status 1
+        diagnostic "command timed out"
+    }
+    test matrix "Run setup and assertions in a fresh directory for each value" {
+        cwd "${tmp}"
+        write "build.jbuild" `group modes "Modes" {
+    matrix "one" "two"
+    before { cwd "${tmp}" write "unique" "created" }
+    test mark "Record mode" { exec "touch" "${root}/${variant}" }
+}`
+        exec "${self}" "test" "modes/mark"
+        exec "test" "-f" "one"
+        exec "test" "-f" "two"
+    }
+}

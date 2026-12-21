@@ -1,0 +1,96 @@
+group catalog "Read the test plan without building or executing it" {
+    before {
+        cwd "${tmp}"
+        write "build.jbuild" `build { exec "touch" "built" }
+include "suite.jtest"
+group external "Extra tools" optional {
+    test live "Run on request" { exec "touch" "extra" }
+}
+`
+        write "suite.jtest" `group hello "Greetings" {
+    before { needs build }
+    test ko "Greet in Korean" { exec "touch" "korean" }
+    test en "Greet in English" { exec "touch" "english" }
+}
+`
+    }
+    test list "List all cases in declaration order, including optional ones" {
+        exec "${self}" "test" "--list"
+        stdout `hello (2)  Greetings
+  hello/ko  Greet in Korean  (suite.jtest:3)
+  hello/en  Greet in English  (suite.jtest:4)
+
+external (1)  Extra tools  [optional]
+  external/live  Run on request  (build.jbuild:4)
+
+3 tests in 2 groups (1 optional)
+`
+        exec "test" "!" "-e" "out"
+        exec "test" "!" "-e" "built"
+        exec "test" "!" "-e" "extra"
+    }
+    test show "Show the exact assertion from the included file" {
+        exec "${self}" "test" "--show" "hello/ko"
+        stdout `hello (1)  Greetings
+  hello/ko  (suite.jtest:3)
+    test ko "Greet in Korean" { exec "touch" "korean" }
+
+  (suite.jtest:2)
+    before { needs build }
+
+  (build.jbuild:1)
+build { exec "touch" "built" }
+
+1 test in 1 group
+`
+        exec "test" "!" "-e" "built"
+    }
+    test json "Emit stable IDs and source lines for tools" {
+        exec "${self}" "test" "--json" "hello/en"
+        stdout `[{"id":"hello/en","group":"hello","description":"Greet in English","file":"suite.jtest","line":4,"optional":false,"matrix":[]}]
+`
+    }
+    test single "Select exactly one case and its prerequisites" {
+        exec "${self}" "test" "hello/ko"
+        contains "1 passed, 0 failed, 1 total"
+        exec "test" "-f" "korean"
+        exec "test" "-f" "built"
+        exec "test" "!" "-e" "english"
+    }
+    test filter "Match a description or ID case-insensitively and only run matching cases" {
+        exec "${self}" "test" "--groups" "--filter" "GREETINGS"
+        contains "2 tests in 1 group"
+        exec "${self}" "test" "--filter" "koREan"
+        contains "1 passed, 0 failed"
+        exec "test" "-f" "korean"
+        exec "test" "!" "-e" "english"
+        exec "${self}" "test" "--filter" "hello/en" "hello"
+        contains "1 passed, 0 failed"
+        exec "test" "-f" "english"
+        exec "${self}" "test" "--filter" "missing"
+        status 2 diagnostic "no matching tests"
+    }
+    test group "Combine group and case selectors without duplicates" {
+        exec "${self}" "test" "hello" "hello/ko"
+        contains "2 passed, 0 failed, 2 total"
+        exec "test" "-f" "korean"
+        exec "test" "-f" "english"
+        exec "test" "!" "-e" "extra"
+    }
+    test default "Run the regular groups by default" {
+        exec "${self}" "test"
+        contains "2 passed, 0 failed, 2 total"
+        exec "test" "!" "-e" "extra"
+    }
+    test all "Include optional groups with --all" {
+        exec "${self}" "test" "--all"
+        contains "3 passed, 0 failed, 3 total"
+        exec "test" "-f" "extra"
+    }
+    test unknown "Reject the entire selection before running any case" {
+        exec "${self}" "test" "hello" "hello/missing"
+        status 2
+        diagnostic "hello/missing"
+        exec "test" "!" "-e" "built"
+    }
+}

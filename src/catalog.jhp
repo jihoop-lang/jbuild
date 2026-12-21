@@ -1,0 +1,313 @@
+struct Selection {
+    list: bool
+    show: bool
+    groups: bool
+    json: bool
+    all: bool
+    verbose: bool
+    filter: *u8
+    names: Words
+    total: i64
+    suites: i64
+    optional: i64
+}
+
+// Names are ASCII, but descriptions may contain arbitrary UTF-8. Searching
+// uses a literal substring and only folds ASCII case.
+fn search_text(s: *u8, needle: *u8) -> bool {
+    var i = 0
+    while s[i] != 0 {
+        var k = 0
+        while needle[k] != 0 && ascii_lower(s[i + k]) == ascii_lower(needle[k]) { k += 1 }
+        if needle[k] == 0 { return true }
+        i += 1
+    }
+    return false
+}
+
+fn members(p: *Plan) {
+    var tail = p
+    var m = p.members
+    while m != null {
+        let dir = project_directory(p.mem, m.dir)
+        if dir == null {
+            if !m.optional { fatal(join(p.mem, "missing workspace member ", m.dir)) }
+        } else {
+            if !regular_file(p.mem, file_at(p.mem, dir, "build.jbuild")) {
+                fatal(join(p.mem, "missing build.jbuild for workspace member ", m.name))
+            }
+            tail.next = load_plan(p.mem, p.base, dir, join(p.mem, m.name, ":"), true)
+            tail = tail.next
+        }
+        m = m.next
+    }
+}
+
+fn select_tests(first: *Plan, opts: *Selection) -> bool {
+    let n = opts.names.len
+    let found = alloc_array(bool, first.mem, n)
+    var plan = first
+    while plan != null {
+        let local = length(plan.prefix)
+        var g = plan.groups
+        while g != null {
+            var any = false
+            let matches_group = opts.filter == null || search_text(g.title, opts.filter)
+            var c = g.cases
+            while c != null {
+                c.selected = n == 0 && (opts.all || opts.list || opts.show || !g.optional)
+                var i = 0
+                while i < n {
+                    let name = opts.names.data[i]
+                    if equal(name, c.id) || equal(name, g.id) ||
+                       (name[0] == ':' && (equal(name + 1, g.name) || equal(name + 1, c.id + local))) ||
+                       (local > 0 && length(name) == local - 1 && has_prefix(plan.prefix, name) &&
+                        (!g.optional || opts.list || opts.show)) {
+                        found[i] = true
+                        c.selected = true
+                    }
+                    i += 1
+                }
+                if c.selected && !matches_group && !search_text(c.id, opts.filter) &&
+                    !search_text(c.title, opts.filter) { c.selected = false }
+                if c.selected {
+                    opts.total += 1
+                    if g.optional { opts.optional += 1 }
+                    any = true
+                }
+                c = c.next
+            }
+            if any { opts.suites += 1 }
+            g = g.next
+        }
+        plan = plan.next
+    }
+    var i = 0
+    while i < n {
+        if !found[i] {
+            problem(null, "unknown group or test: ", opts.names.data[i])
+            return problem(null, "use jbuild test --list to see valid names", "")
+        }
+        i += 1
+    }
+    if opts.total == 0 {
+        return problem(null, "no matching tests, check build.jbuild or use jbuild test --list", "")
+    }
+    return true
+}
+
+fn print_source(b: *Block) {
+    if b == null || b.shown { return }
+    b.shown = true
+    let t = b.site
+    var start = t.line_start
+    let here = t.line_start + t.col - 1
+    var i = start
+    while i < here {
+        if t.src.data[i] != ' ' && t.src.data[i] != 9 { start = here; break }
+        i += 1
+    }
+    write_all(1, t.src.data + start, b.end - start)
+    println("")
+}
+
+fn print_place(b: *Block) {
+    print(b.site.src.path); print(":"); print_int(b.site.line)
+}
+
+// Lead with what was selected. A long compiler build should never push
+// the requested assertion off the first screen. Show each shared block
+// once with its own source location, in case it lives in another file.
+fn print_setup(b: *Block) {
+    if b == null || b.shown { return }
+    print("\n  ("); print_place(b); println(")")
+    print_source(b)
+    print_dependencies(b)
+}
+
+fn print_dependencies(b: *Block) {
+    var step = b.steps
+    while step != null {
+        print_setup(step.fixture)
+        print_setup(step.prerequisite)
+        step = step.next
+    }
+}
+
+fn print_matrix(g: *Group) {
+    if g.variants.len == 0 { return }
+    print("  [")
+    var i = 0
+    while i < g.variants.len {
+        if i != 0 { print(", ") }
+        print(g.variants.data[i])
+        i += 1
+    }
+    print("]")
+}
+
+fn json_stream(a: *Arena, token: *Token) {
+    let b = buffer(a)
+    quote_bytes(b, token.text, token.size)
+    print(as_c_string(b))
+}
+
+fn json_case(a: *Arena, g: *Group, c: *Case) {
+    print("{\"id\":"); print(quoted_text(a, c.id))
+    print(",\"group\":"); print(quoted_text(a, g.id))
+    print(",\"description\":"); print(quoted_text(a, c.title))
+    print(",\"file\":"); print(quoted_text(a, c.body.site.src.path))
+    print(",\"line\":"); print_int(c.body.site.line)
+    print(",\"optional\":"); print(if g.optional { "true" } else { "false" })
+    print(",\"matrix\":[")
+    var i = 0
+    while i < g.variants.len {
+        if i != 0 { print(",") }
+        print(quoted_text(a, g.variants.data[i]))
+        i += 1
+    }
+    print("]")
+    let row = c.row
+    if row != null {
+        print(",\"source\":"); print(quoted_text(a, row.args.data[0]))
+        print(",\"args\":[")
+        i = 1
+        while i < row.args.len {
+            if i > 1 { print(",") }
+            print(quoted_text(a, row.args.data[i]))
+            i += 1
+        }
+        print("],\"status\":"); print_int(if row.status == null { 0 } else { row.status.number })
+        if row.timeout > 0 { print(",\"timeout\":"); print_int(row.timeout) }
+        if row.input != null { print(",\"stdin\":"); json_stream(a, row.input) }
+        print(if row.output_contains { ",\"contains\":" } else { ",\"stdout\":" })
+        json_stream(a, row.output)
+        print(if row.error_contains { ",\"diagnostic\":" } else { ",\"stderr\":" })
+        json_stream(a, row.diagnostic)
+    }
+    print("}")
+}
+
+fn catalog(first: *Plan, opts: *Selection) {
+    var count = 0
+    if opts.json { print("[") }
+    var p = first
+    while p != null {
+        var g = p.groups
+        while g != null {
+            var size = 0
+            var c = g.cases
+            while c != null { if c.selected { size += 1 }; c = c.next }
+            if size > 0 && !opts.json {
+                if count > 0 && !opts.groups { println("") }
+                print(g.id); print(" ("); print_int(size); print(")  "); print(g.title)
+                print_matrix(g)
+                if g.optional { print("  [optional]") }
+                println("")
+            }
+            c = g.cases
+            while c != null {
+                if c.selected {
+                    if opts.json {
+                        if count != 0 { print(",") }
+                        json_case(p.mem, g, c)
+                    } else if !opts.groups {
+                        print("  "); print(c.id)
+                        if !opts.show { print("  "); print(c.title) }
+                        print("  ("); print_place(c.body); println(")")
+                        if opts.show { print_source(c.body) }
+                    }
+                    count += 1
+                }
+                c = c.next
+            }
+            if opts.show && size > 0 {
+                print_setup(g.each)
+                print_setup(g.before)
+                c = g.cases
+                while c != null {
+                    if c.selected { print_dependencies(c.body) }
+                    c = c.next
+                }
+            }
+            g = g.next
+        }
+        p = p.next
+    }
+    if opts.json { println("]"); return }
+    print("\n"); print_int(count); print(if count == 1 { " test in " } else { " tests in " })
+    print_int(opts.suites); print(if opts.suites == 1 { " group" } else { " groups" })
+    if opts.optional > 0 { print(" ("); print_int(opts.optional); print(" optional)") }
+    println("")
+}
+
+fn run_tests(first: *Plan, opts: *Selection, env: **u8) -> i64 {
+    var failed = zeroed(Words)
+    var p = first
+    let start = os_millis()
+    while p != null {
+        let a = arena()
+        let j = session(a, p, env, opts.verbose, true)
+        var g = p.groups
+        while g != null {
+            var c = g.cases
+            while c != null {
+                if c.selected {
+                    let begin = os_millis()
+                    print("RUN   "); print(c.id); print("  "); print(c.title); print_matrix(g); println("")
+                    let passed = run_case(j, g, c)
+                    if !passed { add_word(first.mem, &failed, c.id) }
+                    print(if passed { "PASS  " } else { "FAIL  " }); print(c.id)
+                    print("  "); print_int(os_millis() - begin); print(" ms")
+                    if !passed { print("  ("); print_place(c.body); print(")") }
+                    println("")
+                }
+                c = c.next
+            }
+            g = g.next
+        }
+        let clean = cleanup(j)
+        release(a)
+        if !clean { return 1 }
+        p = p.next
+    }
+    if failed.len > 0 {
+        println("\nFailed tests")
+        var i = 0
+        while i < failed.len {
+            print("  "); println(failed.data[i])
+            i += 1
+        }
+    }
+    print("\n"); print_int(opts.total - failed.len); print(" passed, "); print_int(failed.len)
+    print(" failed, "); print_int(opts.total); print(" total  ("); print_int(os_millis() - start); println(" ms)")
+    return if failed.len == 0 { 0 } else { 1 }
+}
+
+fn test_command(p: *Plan, n: i64, args: **u8, env: **u8) -> i64 {
+    let opts = alloc_one(Selection, p.mem)
+    var i = 0
+    while i < n {
+        let arg = args[i]
+        if equal(arg, "--list") || equal(arg, "-l") || (i == 0 && equal(arg, "list")) { opts.list = true }
+        else if equal(arg, "--groups") { opts.list = true; opts.groups = true }
+        else if equal(arg, "--json") { opts.list = true; opts.json = true }
+        else if equal(arg, "--show") || (i == 0 && equal(arg, "show")) { opts.show = true }
+        else if equal(arg, "--verbose") || equal(arg, "-v") { opts.verbose = true }
+        else if equal(arg, "--all") { opts.all = true }
+        else if equal(arg, "--filter") {
+            i += 1
+            if i == n || args[i][0] == 0 || opts.filter != null { return usage(2) }
+            opts.filter = args[i]
+        }
+        else if arg[0] == '-' { return usage(2) }
+        else { add_word(p.mem, &opts.names, arg) }
+        i += 1
+    }
+    if (opts.show && opts.list) || (opts.json && opts.groups) ||
+       (opts.all && opts.names.len != 0) { return usage(2) }
+    members(p)
+    if !select_tests(p, opts) { return 2 }
+    if opts.list || opts.show { catalog(p, opts); return 0 }
+    return run_tests(p, opts, env)
+}

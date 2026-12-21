@@ -1,0 +1,364 @@
+// Scratch data and targets are shared only for the duration of one
+// project invocation. A case gets a fresh context for each matrix value.
+struct Session {
+    mem: *Arena
+    plan: *Plan
+    self: *u8
+    jihoop: *u8
+    core: *u8
+    script: *u8
+    env: **u8
+    work: *u8
+    serial: i64
+    verbose: bool
+    testing: bool
+}
+
+struct Context {
+    mem: *Arena
+    session: *Session
+    cwd: *u8
+    env: **u8
+    tmp: *u8
+    variant: *u8
+    prelude: *u8
+    args: **u8
+    row: *Step
+    harnesses: i64
+}
+
+fn compiler_path(a: *Arena, dir: *u8, env: **u8, key: *u8, name: *u8) -> *u8 {
+    let override = linux_env(env, key)
+    if override != null {
+        let file = resolve_tool(a, project_directory(a, "."), env, override)
+        if file != null { return file }
+        return override
+    }
+    let path = file_at(a, file_at(a, name, "out"), name)
+    var parent = dir_name(a, dir)
+    var i = 0
+    while i < 2 {
+        let file = file_at(a, parent, path)
+        if executable(file) { return file }
+        parent = dir_name(a, parent)
+        i += 1
+    }
+    let file = resolve_tool(a, dir, env, name)
+    if file != null { return file }
+    return name
+}
+
+fn session(a: *Arena, p: *Plan, env: **u8, verbose: bool, testing: bool) -> *Session {
+    let j = alloc_one(Session, a)
+    j.mem = a
+    j.plan = p
+    j.testing = testing
+    j.verbose = verbose
+    j.self = linux_link(a, "/proc/self/exe")
+    if j.self == null { fatal("cannot find jbuild at /proc/self/exe") }
+    j.jihoop = compiler_path(a, p.root, env, "JIHOOP=", "jihoop")
+    if p.toolchain != null && linux_env(env, "JIHOOP=") == null { j.jihoop = null }
+    j.script = compiler_path(a, p.root, env, "JIHOOP_SCRIPT=", "jihoop-script")
+    j.env = environment_with(a, env, "JBUILD", j.self)
+    j.env = environment_with(a, j.env, "JBUILD_ROOT", p.root)
+    if linux_env(env, "JIHOOP=") != null { j.env = environment_with(a, j.env, "JIHOOP", j.jihoop) }
+    if linux_env(env, "JIHOOP_SCRIPT=") != null { j.env = environment_with(a, j.env, "JIHOOP_SCRIPT", j.script) }
+    return j
+}
+
+fn scratch(j: *Session) -> *u8 {
+    if j.work != null { return j.work }
+    let a = j.mem
+    let out = file_at(a, j.plan.root, "out")
+    make_dir(a, out)
+    let base = join(a, file_at(a, out, ".jbuild-"), int_string(a, os_id()))
+    var i = 0
+    while i < 100 {
+        let dir = join(a, base, join(a, "-", int_string(a, i)))
+        let status = os_mkdir(dir)
+        if status == 0 { j.work = dir; return dir }
+        if status != -17 { break }
+        i += 1
+    }
+    fatal("cannot create a private directory under out/")
+    return null
+}
+
+fn cleanup(j: *Session) -> bool {
+    if j.work == null { return true }
+    let args = alloc_array(*u8, j.mem, 5)
+    args[0] = "rm"; args[1] = "-rf"; args[2] = "--"; args[3] = j.work
+    if linux_run(j.mem, "/usr/bin:/bin", j.env, args, 1, "cannot clean up") {
+        j.work = null
+        return true
+    }
+    return problem(null, "cannot clean up ", j.work)
+}
+
+fn context(a: *Arena, j: *Session, tmp: *u8, variant: *u8) -> *Context {
+    let c = alloc_one(Context, a)
+    c.mem = a
+    c.session = j
+    c.cwd = j.plan.root
+    c.env = j.env
+    c.tmp = tmp
+    c.variant = variant
+    c.prelude = ""
+    if tmp != null { c.env = environment_with(a, c.env, "JBUILD_TMP", tmp) }
+    return c
+}
+
+// Resolve just the named compiler edge. Other tools in a site manifest
+// need not be downloaded to build a library. Never advance a moving ref.
+fn core_source(j: *Session) -> *u8 {
+    if j.core != null { return j.core }
+    let a = j.mem
+    let dir = j.plan.toolchain
+    if dir == null { return null }
+    let src = manifest_in(a, dir, null)
+    if src == null { return null }
+    let pr = alloc_one(Project, a)
+    pr.mem = a
+    pr.env = j.env
+    pr.root = parse_manifest(a, dir, src)
+    pr.manifest = src
+    let dep = dependency(pr.root, "jihoop")
+    if dep == null { problem(null, "missing jihoop dependency in ", dir); return null }
+    if dep.git && !equal(dep.selector, "rev") {
+        read_lock(pr)
+        let pin = find_pin(pr.previous, "jihoop")
+        if pin == null || !same_request(pin.dep, dep) {
+            problem(null, "missing matching jihoop pin in ", dir)
+            return null
+        }
+    }
+    j.core = dependency_directory(pr, pr.root, "jihoop", dep)
+    return j.core
+}
+
+// Some checkouts need the compiler corresponding to their locked library
+// sources. Keep the stage and its resource links out of the source cache.
+fn native_compiler(j: *Session) -> *u8 {
+    if j.jihoop != null { return j.jihoop }
+    let core = core_source(j)
+    if core == null { return null }
+    let a = j.mem
+    let root = file_at(a, scratch(j), "toolchain")
+    let bin = file_at(a, root, "bin")
+    if os_mkdir(root) != 0 || os_mkdir(bin) != 0 ||
+       syscall(nr.LINUX_NR_SYMLINKAT, file_at(a, core, "lib"), -100, file_at(a, root, "lib")) != 0 ||
+       syscall(nr.LINUX_NR_SYMLINKAT, file_at(a, core, "docs"), -100, file_at(a, root, "docs")) != 0 {
+        return null
+    }
+    let argv = alloc_array(*u8, a, 4)
+    argv[0] = "./bootstrap/stage1"; argv[1] = arch_name(HOST_TARGET); argv[2] = bin
+    if !process(a, core, j.env, argv, alloc_one(Step, a), j.testing, j.verbose) { return null }
+    j.jihoop = file_at(a, bin, "stage1")
+    return j.jihoop
+}
+
+fn variable(c: *Context, name: *u8) -> *u8 {
+    let j = c.session
+    if equal(name, "root") { return j.plan.root }
+    if equal(name, "work") { return scratch(j) }
+    if equal(name, "tmp") { return c.tmp }
+    if equal(name, "variant") { return c.variant }
+    if equal(name, "source") && c.row != null { return c.row.args.data[0] }
+    if equal(name, "bin") { return j.plan.program }
+    if equal(name, "self") { return j.self }
+    if equal(name, "jihoop") { return native_compiler(j) }
+    if equal(name, "core") { return core_source(j) }
+    if equal(name, "script") { return j.script }
+    if equal(name, "arch") { return arch_name(HOST_TARGET) }
+    if equal(name, "path") {
+        let path = linux_env(j.env, "PATH=")
+        if path == null { return "" }
+        return path
+    }
+    return null
+}
+
+// Only path and argv strings expand. Expected bytes, file contents, stdin
+// and Script bodies are literals. A doubled dollar quotes a dollar.
+fn expand(c: *Context, site: *Token, text: *u8) -> *u8 {
+    let b = buffer(c.mem)
+    var i = 0
+    while text[i] != 0 {
+        let name = if text[i] == '$' { placeholder(c.mem, site, text, &i) } else { null }
+        if name != null {
+            let value = variable(c, name)
+            if value == null { problem(site, "unknown or unavailable variable ", name); return null }
+            append_string(b, value)
+        } else {
+            push(b, text[i])
+        }
+        i += 1
+    }
+    return as_c_string(b)
+}
+
+fn compiler_for(j: *Session, path: *u8) -> *u8 {
+    if has_suffix(path, ".jhps") { return j.script }
+    if has_suffix(path, ".jhp") { return native_compiler(j) }
+    return null
+}
+
+fn manifest_build(j: *Session) -> bool {
+    let entry = j.plan.package.entry
+    let tool = compiler_for(j, entry)
+    if tool == null { return problem(null, "expected .jhp or .jhps entry, found ", entry) }
+    let argv = alloc_array(*u8, j.mem, 4)
+    argv[0] = tool; argv[1] = "build"; argv[2] = "-O3"
+    let step = alloc_one(Step, j.mem)
+    return process(j.mem, j.plan.root, j.env, argv, step, j.testing, j.verbose)
+}
+
+fn target_once(j: *Session, name: *u8, args: **u8) -> bool {
+    let t = find_target(j.plan, name)
+    if t == null { return problem(null, "unknown target ", name) }
+    if t.tried { return t.passed }
+    t.tried = true
+    if args != null && args[0] != null && !t.forward {
+        return problem(null, "target does not accept arguments: ", name)
+    }
+    if t.body == null { t.passed = manifest_build(j) }
+    else {
+        let a = arena()
+        let c = context(a, j, null, null)
+        c.args = args
+        t.passed = steps(c, t.body)
+        release(a)
+    }
+    return t.passed
+}
+
+// Jihoop's run command accepts an entry file. Import a public, zero-argument
+// check into a private entry so the compiler verifies its signature and
+// each test can run independently, without a switch in the test module.
+fn native_check(c: *Context, s: *Step, argv: *Words) -> bool {
+    let a = c.mem
+    let module = expand(c, s.site, s.args.data[0])
+    let name = expand(c, s.site, s.args.data[1])
+    if module == null || name == null { return false }
+    if !plain_text(module) || !has_suffix(module, ".jhp") { return problem(s.site, "expected a .jhp module: ", module) }
+    var i = 0
+    while name[i] != 0 && (letter(name[i] as i64) || (i > 0 && ascii_digit(name[i]))) { i += 1 }
+    if i == 0 || name[i] != 0 { return problem(s.site, "expected a Jihoop function name: ", name) }
+    let opt = if s.args.len == 3 { expand(c, s.site, s.args.data[2]) } else { "-O0" }
+    if opt == null { return false }
+    if !equal(opt, "-O0") && !equal(opt, "-O3") { return problem(s.site, "expected -O0 or -O3: ", opt) }
+    let tool = native_compiler(c.session)
+    if tool == null { return false }
+    let b = buffer(a)
+    append_string(b, "import ")
+    quote_string(b, file_at(a, c.cwd, module))
+    append_string(b, " as checks\nfn main() -> i64 { checks.")
+    append_string(b, name)
+    append_string(b, "() }\n")
+    c.harnesses += 1
+    let src = file_at(a, c.tmp, join(a, "jbuild-check-", join(a, int_string(a, c.harnesses), ".jhp")))
+    if !new_file(src, b.data, b.len) { return problem(s.site, "cannot create ", src) }
+    add_word(a, argv, tool)
+    add_word(a, argv, "run")
+    add_word(a, argv, "--offline")
+    add_word(a, argv, opt)
+    add_word(a, argv, src)
+    return true
+}
+
+fn execute_step(c: *Context, s: *Step) -> bool {
+    let j = c.session
+    let a = c.mem
+    let first = s.args.data
+    var argv = zeroed(Words)
+    var i = 0
+    if s.fixture != null { return steps(c, s.fixture) }
+    if token_spelling(s.site, "clearenv") {
+        c.env = alloc_array(*u8, a, 1)
+        return true
+    }
+    if token_spelling(s.site, "needs") { return target_once(j, first[0], null) }
+    if token_spelling(s.site, "prelude") {
+        c.prelude = join(a, c.prelude, join(a, first[0], "\n"))
+        return true
+    }
+    if token_spelling(s.site, "env") || token_spelling(s.site, "unset") {
+        var value: *u8 = null
+        if s.args.len == 2 {
+            value = expand(c, s.site, first[1])
+            if value == null { return false }
+        }
+        c.env = environment_with(a, c.env, first[0], value)
+        return true
+    }
+    if token_spelling(s.site, "cwd") || token_spelling(s.site, "write") {
+        let path = expand(c, s.site, first[0])
+        if path == null { return false }
+        if token_spelling(s.site, "cwd") { c.cwd = file_at(a, j.plan.root, path); return true }
+        let text = if s.row_source { c.row.args.data[0] } else { s.input.text }
+        let size = if s.row_source { length(text) } else { s.input.size }
+        if !new_file(file_at(a, c.cwd, path), text, size) {
+            return problem(s.site, "cannot create ", path)
+        }
+        return true
+    }
+    if token_spelling(s.site, "native") {
+        if !native_check(c, s, &argv) { return false }
+        i = s.args.len
+    } else if token_spelling(s.site, "run") {
+        if j.plan.program == null { return problem(s.site, "missing program", "") }
+        if !target_once(j, "build", null) { return false }
+        add_word(a, &argv, j.plan.program)
+    } else if token_spelling(s.site, "script") {
+        let script = linux_env(c.env, "JIHOOP_SCRIPT=")
+        add_word(a, &argv, if script == null { j.script } else { script })
+        add_word(a, &argv, "run")
+        add_word(a, &argv, "-c")
+        add_word(a, &argv, join(a, c.prelude, first[0]))
+        add_word(a, &argv, "--")
+        i = 1
+    }
+    while i < s.args.len {
+        let value = expand(c, s.site, first[i])
+        if value == null { return false }
+        add_word(a, &argv, value)
+        i += 1
+    }
+    if s.forward && c.args != null {
+        i = 0
+        while c.args[i] != null { add_word(a, &argv, c.args[i]); i += 1 }
+    }
+    return process(a, c.cwd, c.env, argv.data, if s.row_expect { c.row } else { s },
+                   j.testing || s.output != null || s.diagnostic != null, j.verbose)
+}
+
+fn steps(c: *Context, b: *Block) -> bool {
+    if b == null { return true }
+    var s = b.steps
+    while s != null {
+        if !execute_step(c, s) { return false }
+        s = s.next
+    }
+    return true
+}
+
+fn run_case(j: *Session, g: *Group, test: *Case) -> bool {
+    var i = 0
+    var passed = true
+    while i == 0 || i < g.variants.len {
+        let a = arena()
+        j.serial += 1
+        let tmp = file_at(a, scratch(j), int_string(a, j.serial))
+        let variant = if g.variants.len == 0 { null } else { g.variants.data[i] }
+        let c = context(a, j, tmp, variant)
+        c.row = test.row
+        if test.row != null { c.args = test.row.args.data + 1 }
+        if os_mkdir(tmp) != 0 || !steps(c, g.before) || !steps(c, g.each) || !steps(c, test.body) {
+            if variant != null { problem(test.body.site, "failed matrix value ", variant) }
+            passed = false
+        }
+        release(a)
+        i += 1
+    }
+    return passed
+}

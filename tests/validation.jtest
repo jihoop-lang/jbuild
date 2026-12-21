@@ -1,0 +1,86 @@
+group validation "Reject ambiguous or incomplete declarations" {
+    before { cwd "${tmp}" }
+    test duplicate "A case ID must be unique within its group" {
+        write "build.jbuild" `group a "One" {
+    test x "First" { exec "true" }
+    test x "Second" { exec "false" }
+}`
+        exec "${self}" "test" "--list"
+        status 1
+        diagnostic "build.jbuild:3:5: error: duplicate test a/x"
+    }
+    test empty "An empty group cannot pass silently" {
+        write "build.jbuild" `group a "Empty" {}`
+        exec "${self}" "test"
+        status 1
+        diagnostic "group has no tests"
+    }
+    test missing "A project without a catalog reports no tests" {
+        write "build.jbuild" ""
+        exec "${self}" "test"
+        status 2
+        diagnostic "no matching tests"
+    }
+    test cycle "Detect a cycle before any target runs" {
+        write "build.jbuild" `build { exec "touch" "built" needs another }
+target another "Rebuild" { needs build exec "true" }`
+        exec "${self}" "build"
+        status 1
+        diagnostic "cyclic target"
+        exec "test" "!" "-e" "built"
+    }
+    test status "A process status must fit in one byte" {
+        write "build.jbuild" `group a "Exit" { test x "Too high" { exec "true" status 256 } }`
+        exec "${self}" "test"
+        status 1
+        diagnostic "integer outside allowed range"
+    }
+    test duplicate-expectation "Catch conflicting expectations for a single stream" {
+        write "build.jbuild" `group a "CLI" { test x "Ambiguous" { exec "true" stdout "" contains "a" } }`
+        exec "${self}" "test"
+        status 1
+        diagnostic "duplicate stdout expectation"
+    }
+    test variables "Report a misspelled path before earlier commands run" {
+        write "build.jbuild" `group a "CLI" {
+    test first "Would create a file" { exec "touch" "started" }
+    test second "Typo" { exec "cat" "${tpm}/sample" }
+}`
+        exec "${self}" "test"
+        status 1 diagnostic "unknown or unavailable variable tpm"
+        exec "test" "!" "-e" "started"
+    }
+    test scope "Validate fixture variables in every group that uses them" {
+        write "build.jbuild" `fixture arg { env "ITEM" "${variant}" }
+group many "Two items" { matrix "a" "b" test x "OK" { use arg exec "true" } }
+group one "One item" { test y "Missing matrix" { use arg exec "true" } }`
+        exec "${self}" "test" "--list"
+        status 1 diagnostic "unknown or unavailable variable variant"
+    }
+    test fixture-cycle "Catch indirect cycles in shared setup" {
+        write "build.jbuild" `fixture a { use b }
+fixture b { use a }`
+        exec "${self}" "test"
+        status 1 diagnostic "cyclic fixture"
+    }
+    test variants "Reject duplicate matrix values" {
+        write "build.jbuild" `group a "CLI" { matrix "one" "one" test x "Test" { exec "true" } }`
+        exec "${self}" "test" "--list"
+        status 1 diagnostic "duplicate matrix value one"
+    }
+    test ignored-args "Reject case arguments that no command consumes" {
+        write "build.jbuild" `group a "CLI" { each { exec "echo" "${source}" expect } case x "Extra" "a" "b" }`
+        exec "${self}" "test" "--list"
+        status 1 diagnostic "extra case arguments"
+    }
+    test traversal "Keep included test files inside the package" {
+        write "build.jbuild" `include "../other.jtest"`
+        exec "${self}" "test" "--list"
+        status 1 diagnostic "expected a .jtest path inside this project"
+    }
+    test unfinished "Point to an unterminated raw block" {
+        write "build.jbuild" `group a "CLI" { test x "Bad" { script """`
+        exec "${self}" "test"
+        status 1 diagnostic "unterminated triple-quoted string"
+    }
+}

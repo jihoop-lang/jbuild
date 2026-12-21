@@ -1,0 +1,7 @@
+// jbuild tests itself by running the current binary against tiny projects.
+include "tests/catalog.jtest"
+include "tests/validation.jtest"
+include "tests/process.jtest"
+include "tests/projects.jtest"
+include "tests/tables.jtest"
+include "tests/workspace.jtest"

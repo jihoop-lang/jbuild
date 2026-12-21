@@ -1,0 +1,575 @@
+// Only declarations enter the catalog. Even a Script block is just text
+// until its test is selected. Tokens preserve the exact source for --show.
+struct Words {
+    data: **u8
+    len: i64
+    cap: i64
+}
+
+fn add_word(a: *Arena, w: *Words, text: *u8) {
+    reserve_array(a, &w.data, w.len, &w.cap, w.len + 2)
+    w.data[w.len] = text
+    w.len += 1
+    w.data[w.len] = null
+}
+
+struct Step {
+    site: *Token
+    args: Words
+    fixture: *Block
+    prerequisite: *Block
+    forward: bool
+    row_expect: bool
+    row_source: bool
+    input: *Token
+    status: *Token
+    output: *Token
+    diagnostic: *Token
+    output_contains: bool
+    error_contains: bool
+    timeout: i64
+    next: *Step
+}
+
+struct Block {
+    site: *Token
+    end: i64
+    steps: *Step
+    visiting: bool
+    validated: bool
+    shown: bool
+}
+
+struct Fixture {
+    name: *u8
+    body: *Block
+    next: *Fixture
+}
+
+struct Target {
+    name: *u8
+    title: *u8
+    body: *Block
+    tried: bool
+    passed: bool
+    forward: bool
+    next: *Target
+}
+
+struct Case {
+    name: *u8
+    title: *u8
+    id: *u8
+    body: *Block
+    row: *Step
+    selected: bool
+    next: *Case
+}
+
+struct Group {
+    name: *u8
+    title: *u8
+    id: *u8
+    optional: bool
+    variants: Words
+    before: *Block
+    each: *Block
+    cases: *Case
+    next: *Group
+}
+
+struct Member {
+    name: *u8
+    dir: *u8
+    optional: bool
+    next: *Member
+}
+
+struct Plan {
+    mem: *Arena
+    root: *u8
+    base: *u8
+    prefix: *u8
+    package: *Package
+    toolchain: *u8
+    program: *u8
+    targets: *Target
+    fixtures: *Fixture
+    groups: *Group
+    members: *Member
+    testing: bool
+    next: *Plan
+}
+
+fn take(r: *Reader, word: *u8) -> bool {
+    if !token_spelling(r.tok, word) { return false }
+    read_next(r)
+    return true
+}
+
+fn identifier(r: *Reader) -> *u8 {
+    let s = r.source
+    if r.tok.kind != TK_NAME { error(r.tok, "expected an identifier") }
+    while s.pos < s.len && name_char(at(s)) { s.pos += 1 }
+    let name = substring(r.mem, s.data + r.start, s.pos - r.start)
+    if !package_name(name) { error(r.tok, "invalid identifier") }
+    read_next(r)
+    return name
+}
+
+fn title(r: *Reader) -> *u8 {
+    let site = r.tok
+    let text = read_string(r)
+    var i = 0
+    while text[i] == ' ' { i += 1 }
+    if text[i] == 0 { error(site, "expected a description") }
+    return text
+}
+
+// When the delimiters have their own lines, the closing indentation
+// sets the margin. This keeps code inside nested raw strings unchanged.
+fn multiline(r: *Reader, t: *Token, start: i64) {
+    let s = r.source
+    let margin = s.pos - s.start
+    var trim = s.data[start] == 10
+    var i = s.start
+    while i < s.pos {
+        if s.data[i] != ' ' { trim = false }
+        i += 1
+    }
+    if !trim {
+        t.size = s.pos - start
+        t.text = substring(r.mem, s.data + start, t.size)
+        return
+    }
+    let b = buffer(r.mem)
+    i = start + 1
+    while i < s.start {
+        if s.data[i] != 10 {
+            var left = margin
+            while left > 0 {
+                if s.data[i] != ' ' { error(t, "expected indentation to match closing quotes") }
+                left -= 1
+                i += 1
+            }
+        }
+        while i < s.start && s.data[i] != 10 { push(b, s.data[i]); i += 1 }
+        if i < s.start { push(b, 10); i += 1 }
+    }
+    t.size = b.len
+    t.text = as_c_string(b)
+}
+
+fn literal(r: *Reader, binary: bool) -> *Token {
+    let t = r.tok
+    if t.kind != TK_STR { error(t, "expected a string") }
+    // A Script example can itself contain raw strings. Three double
+    // quotes delimit an unescaped block.
+    let s = r.source
+    if t.size == 0 && s.data[r.start] == '"' && at(s) == 34 {
+        advance(s)
+        let start = s.pos
+        while s.pos + 2 < s.len && !(at(s) == 34 && s.data[s.pos+1] == '"' && s.data[s.pos+2] == '"') {
+            advance(s)
+        }
+        if s.pos + 2 >= s.len { error(t, "unterminated triple-quoted string") }
+        multiline(r, t, start)
+        s.pos += 3
+    }
+    if !binary && length(t.text) != t.size { error(t, "NUL in argument") }
+    read_next(r)
+    return t
+}
+
+fn strings(r: *Reader, w: *Words, required: bool) {
+    while r.tok.kind == TK_STR { add_word(r.mem, w, literal(r, false).text) }
+    if required && (w.len == 0 || w.data[0][0] == 0) { error(r.tok, "expected a nonempty argument") }
+}
+
+fn number_token(r: *Reader, low: i64, high: i64) -> *Token {
+    let t = r.tok
+    if t.kind != TK_NUM || t.number < low || t.number > high {
+        error(t, "integer outside allowed range")
+    }
+    read_next(r)
+    return t
+}
+
+fn expectations(r: *Reader, s: *Step) {
+    while true {
+        let t = r.tok
+        if take(r, "stdin") {
+            if s.input != null { error(t, "duplicate stdin") }
+            s.input = literal(r, true)
+        } else if take(r, "status") {
+            if s.status != null { error(t, "duplicate status") }
+            s.status = number_token(r, 0, 255)
+        } else if take(r, "stdout") || take(r, "contains") {
+            if s.output != null { error(t, "duplicate stdout expectation") }
+            s.output = literal(r, true)
+            s.output_contains = token_spelling(t, "contains")
+            if s.output_contains && s.output.size == 0 { error(t, "empty substring") }
+        } else if take(r, "stderr") || take(r, "diagnostic") {
+            if s.diagnostic != null { error(t, "duplicate stderr expectation") }
+            s.diagnostic = literal(r, true)
+            s.error_contains = token_spelling(t, "diagnostic")
+            if s.error_contains && s.diagnostic.size == 0 { error(t, "empty substring") }
+        } else if take(r, "timeout") {
+            if s.timeout != 0 { error(t, "duplicate timeout") }
+            s.timeout = number_token(r, 1, 86400).number
+        } else { break }
+    }
+}
+
+fn block(r: *Reader, site: *Token, target: bool, setup: bool) -> *Block {
+    let b = alloc_one(Block, r.mem)
+    b.site = site
+    require_word(r, "{")
+    var link = &b.steps
+    var runs = false
+    let each = token_spelling(site, "each")
+    var expects = false
+    while !take(r, "}") {
+        let s = alloc_one(Step, r.mem)
+        s.site = r.tok
+        let w = &s.args
+        if take(r, "exec") || take(r, "run") || take(r, "script") || (!target && take(r, "native")) {
+            strings(r, w, !token_spelling(s.site, "run"))
+            if token_spelling(s.site, "native") {
+                if w.len < 2 || w.len > 3 { error(s.site, "expected native module, function and optional -O0 or -O3") }
+            } else if target || each { s.forward = take(r, "args") }
+            if each && take(r, "expect") {
+                s.row_expect = true
+                expects = true
+            } else { expectations(r, s) }
+            runs = true
+        } else if take(r, "needs") || (!target && take(r, "use")) {
+            add_word(r.mem, w, identifier(r))
+        } else if take(r, "clearenv") {
+            // No arguments. Subsequent env steps add individual names.
+        } else if take(r, "env") || take(r, "unset") {
+            let key = read_string(r)
+            var i = 0
+            while key[i] != 0 {
+                if !letter(key[i] as i64) && !(i > 0 && ascii_digit(key[i])) {
+                    error(s.site, "expected an environment variable name")
+                }
+                i += 1
+            }
+            add_word(r.mem, w, key)
+            if token_spelling(s.site, "env") { add_word(r.mem, w, literal(r, false).text) }
+        } else if take(r, "cwd") || take(r, "write") || take(r, "prelude") {
+            add_word(r.mem, w, literal(r, false).text)
+            if token_spelling(s.site, "write") {
+                if each && take(r, "source") { s.row_source = true }
+                else { s.input = literal(r, true) }
+            }
+        } else { error(s.site, "expected a step or }") }
+        *link = s
+        link = &s.next
+    }
+    b.end = r.end
+    if !runs && !setup { error(site, "expected a command in this block") }
+    if each && !expects { error(site, "each needs a command with expect") }
+    return b
+}
+
+fn find_target(p: *Plan, name: *u8) -> *Target {
+    var t = p.targets
+    while t != null {
+        if equal(t.name, name) { return t }
+        t = t.next
+    }
+    return null
+}
+
+fn find_fixture(p: *Plan, name: *u8) -> *Block {
+    var f = p.fixtures
+    while f != null {
+        if equal(f.name, name) { return f.body }
+        f = f.next
+    }
+    return null
+}
+
+fn read_target(r: *Reader, p: *Plan, site: *Token) {
+    let t = alloc_one(Target, r.mem)
+    if token_spelling(site, "build") {
+        t.name = "build"
+        t.title = "Build the project"
+    } else {
+        t.name = identifier(r)
+        t.title = title(r)
+    }
+    if find_target(p, t.name) != null { report(site, "duplicate target ", t.name) }
+    t.body = block(r, site, true, false)
+    var s = t.body.steps
+    while s != null {
+        if s.forward { t.forward = true }
+        s = s.next
+    }
+    var link = &p.targets
+    while *link != null { link = &(*link).next }
+    *link = t
+}
+
+fn read_group(r: *Reader, p: *Plan, site: *Token) {
+    let g = alloc_one(Group, r.mem)
+    g.name = identifier(r)
+    if equal(g.name, "list") || equal(g.name, "show") { report(site, "reserved group name ", g.name) }
+    g.id = join(r.mem, p.prefix, g.name)
+    g.title = title(r)
+    g.optional = take(r, "optional")
+    var tail = &p.groups
+    while *tail != null {
+        if equal((*tail).name, g.name) { report(site, "duplicate group ", g.name) }
+        tail = &(*tail).next
+    }
+    *tail = g
+    require_word(r, "{")
+    let matrix = r.tok
+    if take(r, "matrix") {
+        if r.tok.kind != TK_STR { error(matrix, "matrix needs at least one value") }
+        while r.tok.kind == TK_STR {
+            let token = r.tok
+            let value = read_string(r)
+            var i = 0
+            while i < g.variants.len {
+                if equal(g.variants.data[i], value) { report(token, "duplicate matrix value ", value) }
+                i += 1
+            }
+            add_word(r.mem, &g.variants, value)
+        }
+    }
+    let before = r.tok
+    if take(r, "before") { g.before = block(r, before, false, true) }
+    let each = r.tok
+    if take(r, "each") { g.each = block(r, each, false, false) }
+    var accepts_args = false
+    if g.each != null {
+        var s = g.each.steps
+        while s != null {
+            if s.forward { accepts_args = true }
+            s = s.next
+        }
+    }
+    var link = &g.cases
+    while !take(r, "}") {
+        let start = r.tok
+        require_word(r, if g.each == null { "test" } else { "case" })
+        let c = alloc_one(Case, r.mem)
+        c.name = identifier(r)
+        c.id = join(r.mem, g.id, join(r.mem, "/", c.name))
+        var old = g.cases
+        while old != null {
+            if equal(c.name, old.name) { report(start, "duplicate test ", c.id) }
+            old = old.next
+        }
+        c.title = title(r)
+        if g.each == null { c.body = block(r, start, false, false) }
+        else {
+            c.row = alloc_one(Step, r.mem)
+            c.row.site = start
+            add_word(r.mem, &c.row.args, literal(r, false).text)
+            strings(r, &c.row.args, false)
+            if c.row.args.len > 1 && !accepts_args { error(start, "extra case arguments require args in each") }
+            expectations(r, c.row)
+            c.body = alloc_one(Block, r.mem)
+            c.body.site = start
+            c.body.end = r.end
+            // A table row describes the complete result. Omitted streams
+            // must be empty, including on negative compiler cases.
+            if c.row.output == null { c.row.output = alloc_one(Token, r.mem); c.row.output.text = "" }
+            if c.row.diagnostic == null { c.row.diagnostic = alloc_one(Token, r.mem); c.row.diagnostic.text = "" }
+        }
+        *link = c
+        link = &c.next
+    }
+    if g.cases == null { error(site, "group has no tests") }
+}
+
+fn read_member(r: *Reader, p: *Plan, site: *Token) {
+    if p.prefix[0] != 0 { error(site, "nested workspaces are not supported") }
+    let m = alloc_one(Member, p.mem)
+    m.name = identifier(r)
+    if equal(m.name, "list") || equal(m.name, "show") { report(site, "reserved member name ", m.name) }
+    m.dir = file_at(p.mem, p.root, read_string(r))
+    m.optional = take(r, "optional")
+    var link = &p.members
+    while *link != null {
+        if equal((*link).name, m.name) { report(site, "duplicate member ", m.name) }
+        link = &(*link).next
+    }
+    *link = m
+}
+
+// Includes are explicit and one level deep. No directory walk, evaluation
+// or dependency resolution is needed to review a complete project.
+fn declarations(p: *Plan, path: *u8, included: bool) {
+    let full = file_at(p.mem, p.root, path)
+    if !regular_file(p.mem, full) { fatal(join(p.mem, "missing test file ", full)) }
+    let source = read_source(p.mem, full)
+    // A location printed at the workspace root should open the right
+    // file even when every member has a tests/programs.jtest.
+    let prefix = file_at(p.mem, p.base, "")
+    source.path = if has_prefix(full, prefix) { full + length(prefix) } else { full }
+    let r = reader(p.mem, source)
+    while r.tok.kind != TK_EOF {
+        let site = r.tok
+        if take(r, "group") { read_group(r, p, site) }
+        else if included { error(site, "expected a group") }
+        else if take(r, "toolchain") {
+            if p.toolchain != null { error(site, "duplicate toolchain") }
+            p.toolchain = file_at(p.mem, p.root, read_string(r))
+        } else if take(r, "program") {
+            if p.program != null { error(site, "duplicate program") }
+            p.program = read_string(r)
+        } else if take(r, "build") || take(r, "target") { read_target(r, p, site) }
+        else if take(r, "fixture") {
+            let f = alloc_one(Fixture, r.mem)
+            f.name = identifier(r)
+            if find_fixture(p, f.name) != null { report(site, "duplicate fixture ", f.name) }
+            f.body = block(r, site, false, true)
+            f.next = p.fixtures
+            p.fixtures = f
+        } else if take(r, "member") { read_member(r, p, site) }
+        else if take(r, "include") {
+            let file = read_string(r)
+            if !package_file(file) || !has_suffix(file, ".jtest") {
+                error(site, "expected a .jtest path inside this project")
+            }
+            if p.testing { declarations(p, file, true) }
+        } else { error(site, "expected build, program, toolchain, target, fixture, group, include or member") }
+    }
+}
+
+// Scan interpolations during validation and execution using the same
+// rules. On return the cursor points at the last byte consumed.
+fn placeholder(a: *Arena, site: *Token, text: *u8, pos: *i64) -> *u8 {
+    let i = *pos
+    if text[i + 1] == '$' { *pos += 1; return null }
+    if text[i + 1] != '{' { return null }
+    var end = i + 2
+    while text[end] != 0 && text[end] != '}' { end += 1 }
+    if text[end] == 0 { error(site, "unfinished variable") }
+    *pos = end
+    return substring(a, text + i + 2, end - i - 2)
+}
+
+fn in_scope(p: *Plan, g: *Group, name: *u8) -> bool {
+    if equal(name, "tmp") { return g != null }
+    if equal(name, "variant") { return g != null && g.variants.len > 0 }
+    if equal(name, "source") { return g != null && g.each != null }
+    if equal(name, "bin") { return p.program != null }
+    if equal(name, "core") { return p.toolchain != null }
+    return equal(name, "root") || equal(name, "work") || equal(name, "self") ||
+        equal(name, "arch") || equal(name, "path") || equal(name, "script") || equal(name, "jihoop")
+}
+
+// Fixtures can be shared by tables and individual tests. Check variables
+// at every use, without fetching a toolchain or creating scratch files.
+fn check_scope(p: *Plan, g: *Group, b: *Block) {
+    if b == null { return }
+    var s = b.steps
+    while s != null {
+        if s.fixture != null { check_scope(p, g, s.fixture) }
+        let literal_code = token_spelling(s.site, "script") || token_spelling(s.site, "prelude")
+        var k = if literal_code { 1 } else { 0 }
+        while k < s.args.len {
+            let text = s.args.data[k]
+            var pos = 0
+            while text[pos] != 0 {
+                if text[pos] == '$' {
+                    let name = placeholder(p.mem, s.site, text, &pos)
+                    if name != null && !in_scope(p, g, name) {
+                        report(s.site, "unknown or unavailable variable ", name)
+                    }
+                }
+                pos += 1
+            }
+            k += 1
+        }
+        s = s.next
+    }
+}
+
+// Resolve every edge before the first command. A misspelled setup must
+// never cause a partial run of an otherwise valid selection.
+fn validate(p: *Plan, b: *Block) {
+    if b == null || b.validated { return }
+    b.visiting = true
+    var s = b.steps
+    while s != null {
+        if token_spelling(s.site, "needs") || token_spelling(s.site, "run") {
+            if token_spelling(s.site, "run") && p.program == null { error(s.site, "run needs a program or manifest") }
+            let name = if token_spelling(s.site, "run") { "build" } else { s.args.data[0] }
+            let t = find_target(p, name)
+            if t == null { report(s.site, "unknown target ", name) }
+            if t.body != null && t.body.visiting { report(s.site, "cyclic target ", name) }
+            s.prerequisite = t.body
+            validate(p, t.body)
+        } else if token_spelling(s.site, "use") {
+            let name = s.args.data[0]
+            s.fixture = find_fixture(p, name)
+            if s.fixture == null { report(s.site, "unknown fixture ", name) }
+            if s.fixture.visiting { report(s.site, "cyclic fixture ", name) }
+            validate(p, s.fixture)
+        }
+        s = s.next
+    }
+    b.visiting = false
+    b.validated = true
+}
+
+fn load_plan(a: *Arena, base: *u8, dir: *u8, prefix: *u8, testing: bool) -> *Plan {
+    let p = alloc_one(Plan, a)
+    p.mem = a
+    p.root = dir
+    p.base = base
+    p.testing = testing
+    p.prefix = prefix
+    let src = manifest_in(a, dir, null)
+    if src != null { p.package = parse_manifest(a, dir, src) }
+    if regular_file(a, file_at(a, dir, "build.jbuild")) {
+        declarations(p, "build.jbuild", false)
+    }
+    if p.package != null {
+        if p.program == null { p.program = file_at(a, "out", p.package.name) }
+        if find_target(p, "build") == null {
+            let t = alloc_one(Target, a)
+            t.name = "build"
+            t.title = "Build the manifest entry"
+            t.next = p.targets
+            p.targets = t
+        }
+    }
+    if p.program != null { p.program = file_at(a, dir, p.program) }
+    var t = p.targets
+    while t != null {
+        validate(p, t.body)
+        check_scope(p, null, t.body)
+        t = t.next
+    }
+    var f = p.fixtures
+    while f != null { validate(p, f.body); f = f.next }
+    var g = p.groups
+    while g != null {
+        var m = p.members
+        while m != null {
+            if equal(m.name, g.name) { fatal(join(a, "group and workspace member share a name: ", g.name)) }
+            m = m.next
+        }
+        validate(p, g.before)
+        validate(p, g.each)
+        check_scope(p, g, g.before)
+        check_scope(p, g, g.each)
+        var c = g.cases
+        while c != null {
+            validate(p, c.body)
+            check_scope(p, g, c.body)
+            c = c.next
+        }
+        g = g.next
+    }
+    return p
+}

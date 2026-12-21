@@ -1,0 +1,20 @@
+// Use exactly the manifest, strings and source diagnostics used by Jihoop.
+import libjihoop.platform *
+import libjihoop.numbers as nr
+import std.arena *
+import std.bytes *
+import std.io *
+import "@jihoop/lib/std/utf8.jhp" as utf8
+include "@jihoop/compiler/pkg/api.jhp"
+include "plan.jhp"
+include "process.jhp"
+include "execute.jhp"
+include "catalog.jhp"
+include "cli.jhp"
+
+fn main(argc: i64, argv: **u8) -> i64 {
+    let mem = arena()
+    let result = command(mem, argc - 1, argv + 1, argv + argc + 1)
+    release(mem)
+    return result
+}

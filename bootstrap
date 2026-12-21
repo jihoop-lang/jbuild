@@ -1,0 +1,28 @@
+#!/bin/sh
+# Only for the first jbuild binary. No Script runtime or installed jbuild.
+set -eu
+cd "$(dirname "$0")"
+[ "$#" -le 1 ] || { echo 'usage: ./bootstrap [JIHOOP_SOURCE_DIR]' >&2; exit 2; }
+core=${1:-../jihoop}
+compiler=${JIHOOP:-}
+if [ -z "$compiler" ] && [ -x "$core/bootstrap/stage1" ]; then
+    core=$(cd "$core" && pwd)
+    compiler=$core/out/jihoop
+    (
+        cd "$core"
+        mkdir -p out
+        work=$(mktemp -d out/seed.XXXXXXXX)
+        trap 'rm -rf "$work"' EXIT
+        bootstrap/stage1 "$(uname -m)" "$work"
+        mv -f "$work/stage1" out/jihoop
+    )
+fi
+compiler=${compiler:-jihoop}
+rev=$(awk -F'"' '/^pin "jihoop" / { print $(NF-1) }' jihoop.lock)
+if git -C "$core" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    "$compiler" fetch --local jihoop "$core"
+else
+    "$compiler" fetch
+fi
+"$compiler" build --offline -O3
+out/jbuild --version

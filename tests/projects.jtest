@@ -1,0 +1,70 @@
+group projects "Build and run real Jihoop and Script packages" {
+    before {
+        env "JIHOOP" "${jihoop}"
+        env "JIHOOP_SCRIPT" "${script}"
+        cwd "${tmp}"
+    }
+    test native "Use the manifest entry, forwarding argv and exit status" {
+        write "jihoop.jihoop" `package "native" { entry "hello world.jhp" }`
+        write "hello world.jhp" `import std.io
+fn main(argc: i64, argv: **u8) -> i64 { io.println(argv[1]); argc }
+`
+        exec "${self}" "build"
+        exec "./out/native" "a b"
+        status 2
+        stdout "a b\n"
+        exec "${self}" "run" "--" "--one" ""
+        status 3
+        stdout "--one\n"
+    }
+    test script "Compile the .jhps entry, then run it with Unicode arguments" {
+        write "jihoop.jihoop" `package "words" { entry "hello.jhps" }`
+        write "hello.jhps" `println(join(args, "/"))`
+        exec "${self}" "build"
+        exec "./out/words" "가 나" "다"
+        stdout "가 나/다\n"
+        exec "${self}" "run" "--" "" "한 글"
+        stdout "/한 글\n"
+    }
+    test standalone "Run a Script file without a package and choose a custom output" {
+        write "build.jbuild" ""
+        write "app.jhps" `println(args[0])`
+        exec "${self}" "run" "app.jhps" "--" "once"
+        stdout "once\n"
+        exec "${self}" "build" "app.jhps" "-o" "with space"
+        exec "./with space" "twice"
+        stdout "twice\n"
+    }
+    test files "Build and run individual source files and keep their WASI outputs separate" {
+        write "build.jbuild" ""
+        write "hello world.jhp" `fn main() -> i64 { 42 }`
+        write "hello.jhps" `println(join(args, "/"))`
+        exec "${self}" "run" "--offline" "-O0" "hello world.jhp" status 42
+        exec "${self}" "run" "-O3" "hello.jhps" "--" "가 나" "" "다" stdout "가 나//다\n"
+        exec "${self}" "build" "hello world.jhp"
+        exec "${self}" "build" "--offline" "hello.jhps"
+        exec "${self}" "build" "hello world.jhp" "--target" "wasm32"
+        exec "${self}" "build" "--target" "wasm32" "hello.jhps"
+        exec "head" "-c4" "out/hello world.wasm" stdout "\0asm"
+        exec "head" "-c4" "out/hello.wasm" stdout "\0asm"
+        exec "./out/hello world" status 42
+        exec "./out/hello" "two words" stdout "two words\n"
+    }
+    test functions "Select a public Jihoop check by name and compare its return code" {
+        write "checks.jhp" `pub fn check_number() -> i64 { 7 }
+pub fn check_other() -> i64 { 0 }`
+        write "build.jbuild" `group example "Named checks" {
+    each { native "checks.jhp" "${source}" expect }
+    case number "Return seven" "check_number" status 7
+    case other "Succeed" "check_other"
+}`
+        exec "${self}" "test" "example/number" contains "1 passed, 0 failed"
+        exec "${self}" "test" "example" contains "2 passed, 0 failed"
+    }
+    test invalid-function "Reject an invalid native check name before compiling it" {
+        write "build.jbuild" `group checks "Examples" {
+    test typo "Bad function" { native "checks.jhp" "a-b" }
+}`
+        exec "${self}" "test" status 1 diagnostic "expected a Jihoop function name"
+    }
+}

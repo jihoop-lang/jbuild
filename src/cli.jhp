@@ -1,0 +1,163 @@
+fn usage(fd: i64) -> i64 {
+    put(fd, `jbuild 0.1.0  ·  Jihoop and Jihoop Script
+
+  jbuild [-C DIR] build [TARGET | FILE] [-O0 | -O3] [--offline] [--target ARCH] [-o FILE]
+  jbuild [-C DIR] run [TARGET | FILE] [-O0 | -O3] [--offline] [-- ARG ...]
+  jbuild [-C DIR] test [GROUP | GROUP/TEST ...] [--filter TEXT] [-v]
+  jbuild [-C DIR] test --all
+  jbuild [-C DIR] test --list [--json] [--filter TEXT] [GROUP | GROUP/TEST ...]
+  jbuild [-C DIR] test --groups
+  jbuild [-C DIR] test --show GROUP/TEST
+
+Read jihoop.jihoop for the entry, build.jbuild for targets and tests.
+Use build --list for custom targets. Pass their arguments after --.
+test runs the default groups. --all also runs optional groups.
+--filter matches a substring of an ID, test description or group description.
+Select MEMBER, MEMBER:GROUP or MEMBER:GROUP/TEST in a workspace.
+Use :GROUP to select a group across projects. Listing never runs commands.
+`)
+    return if fd == 1 { 0 } else { 2 }
+}
+
+fn project_root(a: *Arena, dir: *u8) -> *u8 {
+    var current = dir
+    while true {
+        if regular_file(a, file_at(a, current, "build.jbuild")) ||
+           regular_file(a, file_at(a, current, "jihoop.jihoop")) { return current }
+        if equal(current, dir) && regular_file(a, file_at(a, current, ".github/build.jbuild")) {
+            return file_at(a, current, ".github")
+        }
+        let parent = dir_name(a, current)
+        if equal(parent, current) || file_kind(a, file_at(a, current, ".git")) != 0 { break }
+        current = parent
+    }
+    return dir
+}
+
+fn compile_file(j: *Session, dir: *u8, run: bool, source: *u8, flags: *Words, output: *u8, args: **u8) -> i64 {
+    let a = j.mem
+    let pkg = j.plan.package
+    if source == null && pkg == null {
+        problem(null, "no entry, supply a .jhp or .jhps file or a jihoop.jihoop manifest", "")
+        return 2
+    }
+    let entry = if source == null { pkg.entry } else { source }
+    let tool = compiler_for(j, entry)
+    if tool == null { return usage(2) }
+    var cmd = zeroed(Words)
+    add_word(a, &cmd, tool)
+    add_word(a, &cmd, if run { "run" } else { "build" })
+    var i = 0
+    while i < flags.len { add_word(a, &cmd, flags.data[i]); i += 1 }
+    if source != null { add_word(a, &cmd, source) }
+    if run {
+        add_word(a, &cmd, "--")
+        i = 0
+        while args != null && args[i] != null { add_word(a, &cmd, args[i]); i += 1 }
+    } else if output != null || source != null {
+        add_word(a, &cmd, "-o")
+        if output != null { add_word(a, &cmd, output) }
+        else {
+            let name = final_component(entry)
+            let stem = substring(a, name, length(name) - if has_suffix(name, ".jhps") { 5 } else { 4 })
+            if !plain_text(stem) || equal(stem, ".") || equal(stem, "..") { return usage(2) }
+            make_dir(a, file_at(a, dir, "out"))
+            var file = file_at(a, "out", stem)
+            i = 0
+            while i < flags.len {
+                if equal(flags.data[i], "wasm32") { file = join(a, file, ".wasm") }
+                i += 1
+            }
+            add_word(a, &cmd, file)
+        }
+    }
+    let path = resolve_tool(a, dir, j.env, tool)
+    if path == null { problem(null, "cannot find ", tool); return 127 }
+    if j.work == null { launch(path, dir, cmd.data, j.env); return 126 }
+    // A pinned compiler may live in this invocation's staging directory.
+    // Keep stdin, stdout and the exit status intact while we wait for it.
+    let pid = os_fork()
+    if pid == 0 { launch(path, dir, cmd.data, j.env); exit(126) }
+    var raw = 0
+    if pid < 0 || !wait_for(pid, &raw, 0) {
+        problem(null, "cannot wait for ", tool)
+        return 1
+    }
+    if (raw & 127) != 0 { return 128 + (raw & 127) }
+    return (raw >> 8) & 255
+}
+
+fn build_command(j: *Session, dir: *u8, run: bool, n: i64, args: **u8) -> i64 {
+    let a = j.mem
+    let p = j.plan
+    if n == 1 && equal(args[0], "--list") {
+        var t = p.targets
+        while t != null { print(t.name); print("  "); println(t.title); t = t.next }
+        return 0
+    }
+    var name: *u8 = null
+    var source: *u8 = null
+    var output: *u8 = null
+    var flags = zeroed(Words)
+    var i = 0
+    while i < n {
+        let value = args[i]
+        i += 1
+        if equal(value, "--") { break }
+        if !run && equal(value, "-o") && i < n && output == null {
+            output = args[i]; i += 1
+        } else if !run && equal(value, "--target") && i < n {
+            add_word(a, &flags, value); add_word(a, &flags, args[i]); i += 1
+        } else if equal(value, "-O0") || equal(value, "-O3") || equal(value, "--offline") ||
+                  has_prefix(value, "-march=") { add_word(a, &flags, value) }
+        else if name == null && source == null && value[0] != '-' {
+            if has_suffix(value, ".jhp") || has_suffix(value, ".jhps") { source = value } else { name = value }
+        } else { return usage(2) }
+    }
+    if source != null || flags.len != 0 || output != null {
+        if name != null || (!run && i < n) { return usage(2) }
+        let status = compile_file(j, dir, run, source, &flags, output, args + i)
+        if !cleanup(j) { return 1 }
+        return status
+    }
+    let launch_program = run && name == null
+    if launch_program && p.program == null {
+        problem(null, "no program defined, supply a source file or a run target", "")
+        return 2
+    }
+    if name == null { name = "build" }
+    if find_target(p, name) == null {
+        problem(null, "unknown target or missing manifest: ", name)
+        return 2
+    }
+    let ok = target_once(j, name, if launch_program { null } else { args + i })
+    if !cleanup(j) || !ok { return 1 }
+    if !launch_program { return 0 }
+    var argv = zeroed(Words)
+    add_word(a, &argv, p.program)
+    while i < n { add_word(a, &argv, args[i]); i += 1 }
+    let env = environment_with(a, j.env, "JIHOOP_SCRIPT", j.script)
+    launch(p.program, dir, argv.data, env)
+    return 126
+}
+
+fn command(a: *Arena, n: i64, args: **u8, env: **u8) -> i64 {
+    var i = 0
+    var base: *u8 = "."
+    if n >= 2 && equal(args[0], "-C") { base = args[1]; i = 2 }
+    if i >= n { return usage(2) }
+    let action = args[i]
+    i += 1
+    if equal(action, "--version") { println("jbuild 0.1.0"); return 0 }
+    if equal(action, "--help") || equal(action, "-h") || equal(action, "help") ||
+       (i < n && equal(args[i], "--help")) { return usage(1) }
+    if !equal(action, "build") && !equal(action, "run") && !equal(action, "test") {
+        return usage(2)
+    }
+    let dir = project_directory(a, base)
+    if dir == null { problem(null, "cannot open directory ", base); return 2 }
+    let p = load_plan(a, dir, project_root(a, dir), "", equal(action, "test"))
+    if equal(action, "test") { return test_command(p, n - i, args + i, env) }
+    let j = session(a, p, env, false, false)
+    return build_command(j, dir, equal(action, "run"), n - i, args + i)
+}

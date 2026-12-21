@@ -1,0 +1,267 @@
+// Preserve argv boundaries, including empty strings. Only an explicit
+// invocation of a shell ever interprets shell syntax.
+fn environment_with(a: *Arena, env: **u8, name: *u8, value: *u8) -> **u8 {
+    let prefix = join(a, name, "=")
+    var w = zeroed(Words)
+    if value != null { add_word(a, &w, join(a, prefix, value)) }
+    var i = 0
+    while env[i] != null {
+        if !has_prefix(env[i], prefix) { add_word(a, &w, env[i]) }
+        i += 1
+    }
+    if w.len == 0 { return alloc_array(*u8, a, 1) }
+    return w.data
+}
+
+fn executable(path: *u8) -> bool {
+    let info = os_file_info(path, true)
+    return info.status == 0 && info.kind == REGULAR_FILE &&
+        syscall(nr.LINUX_NR_FACCESSAT, -100, path, 1) == 0
+}
+
+fn resolve_tool(a: *Arena, cwd: *u8, env: **u8, name: *u8) -> *u8 {
+    if final_component(name) != name { return file_at(a, cwd, name) }
+    let path = linux_env(env, "PATH=")
+    if path == null { return null }
+    var i = 0
+    while path[i] != 0 {
+        let start = i
+        while path[i] != 0 && path[i] != ':' { i += 1 }
+        if i > start {
+            let dir = substring(a, path + start, i - start)
+            let file = file_at(a, file_at(a, cwd, dir), name)
+            if executable(file) { return file }
+        }
+        if path[i] != 0 { i += 1 }
+    }
+    return null
+}
+
+fn location(site: *Token) {
+    if site == null { put(2, "jbuild: "); return }
+    put(2, site.src.path); put(2, ":"); put_int(2, site.line); put(2, ": ")
+}
+
+fn problem(site: *Token, message: *u8, detail: *u8) -> bool {
+    location(site); put(2, message); put(2, detail); put(2, "\n")
+    return false
+}
+
+fn quote_bytes(b: *Buffer, data: *u8, n: i64) {
+    let hex = "0123456789abcdef"
+    push(b, '"')
+    var i = 0
+    while i < n {
+        let x = data[i]
+        if x == '\\' || x == '"' { push(b, '\\'); push(b, x) }
+        else if x == 10 { append_string(b, "\\n") }
+        else if x == 13 { append_string(b, "\\r") }
+        else if x == 9 { append_string(b, "\\t") }
+        else if x < 32 || x == 127 || x >= 128 {
+            if x >= 128 {
+                let scalar = utf8.decode(data + i, n - i)
+                if scalar.valid {
+                    let end = i + scalar.width
+                    while i < end { push(b, data[i]); i += 1 }
+                    continue
+                }
+            }
+            append_string(b, "\\u00"); push(b, hex[(x as i64) >> 4]); push(b, hex[(x as i64) & 15])
+        } else { push(b, x) }
+        i += 1
+    }
+    push(b, '"')
+}
+
+fn quoted_text(a: *Arena, text: *u8) -> *u8 {
+    let b = buffer(a)
+    quote_bytes(b, text, length(text))
+    return as_c_string(b)
+}
+
+fn preview(a: *Arena, data: *u8, len: i64) {
+    let b = buffer(a)
+    if len <= 2048 { quote_bytes(b, data, len) }
+    else {
+        quote_bytes(b, data, 1024)
+        append_string(b, " … ")
+        quote_bytes(b, data + len - 1024, 1024)
+        append_string(b, " ("); append_int(b, len); append_string(b, " bytes)")
+    }
+    put(2, as_c_string(b))
+}
+
+fn read_stream(a: *Arena, fd: i64) -> *Buffer {
+    let info = os_fd_info(fd)
+    if info.status != 0 || info.size > 16777216 || syscall(nr.LINUX_NR_LSEEK, fd, 0, 0) < 0 {
+        return null
+    }
+    let b = buffer(a)
+    reserve(b, info.size + 1)
+    while b.len < info.size {
+        let n = os_read(fd, b.data + b.len, info.size - b.len)
+        if n == -4 { continue }
+        if n <= 0 { return null }
+        b.len += n
+    }
+    return b
+}
+
+fn matches_bytes(got: *Buffer, expected: *Token, contains: bool) -> bool {
+    if expected == null { return true }
+    if !contains {
+        return got.len == expected.size && equal_bytes(got.data, expected.text, got.len)
+    }
+    var i = 0
+    while i <= got.len - expected.size {
+        if got.data[i] == expected.text[0] && equal_bytes(got.data + i, expected.text, expected.size) {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
+
+fn wait_for(pid: i64, status: *i64, seconds: i64) -> bool {
+    if seconds > 0 {
+        let end = os_millis() + seconds * 1000
+        let fd = syscall(nr.LINUX_NR_PIDFD_OPEN, pid, 0)
+        while true {
+            let waited = syscall(nr.LINUX_NR_WAIT4, pid, status, 1, 0)
+            if waited == -4 { continue }
+            if waited != 0 {
+                if fd >= 0 { os_close(fd) }
+                return waited == pid
+            }
+            let left = end - os_millis()
+            if left <= 0 { break }
+            if fd >= 0 { os_wait_fd(fd, POLLIN, left) }
+            else { os_poll(null, 0, if left < 5 { left } else { 5 }) }
+        }
+        if fd >= 0 { os_close(fd) }
+        // A timed command has its own group. Reap the direct child even
+        // when the command has already forked grandchildren.
+        syscall(nr.LINUX_NR_KILL, -pid, 9)
+        syscall(nr.LINUX_NR_KILL, pid, 9)
+    }
+    var waited = os_wait(pid, status)
+    while waited == -4 { waited = os_wait(pid, status) }
+    return seconds == 0 && waited == pid
+}
+
+struct Streams { input: i64, output: i64, diagnostic: i64 }
+
+fn close_streams(f: *Streams) {
+    if f.input >= 0 { os_close(f.input) }
+    if f.output >= 0 { os_close(f.output) }
+    if f.diagnostic >= 0 { os_close(f.diagnostic) }
+}
+
+// With stdin closed, memfd_create can return descriptor 0. dup3(fd, fd)
+// would fail and close-on-exec would discard the stream at execve.
+fn redirect_stream(fd: i64, dest: i64) -> bool {
+    if fd != dest { return os_dup(fd, dest) >= 0 }
+    let set_fd = 2 // F_SETFD
+    return syscall(nr.LINUX_NR_FCNTL, fd, set_fd, 0) == 0
+}
+
+fn launch(path: *u8, cwd: *u8, argv: **u8, env: **u8) {
+    if syscall(nr.LINUX_NR_CHDIR, cwd) < 0 { put(2, "cannot enter "); put(2, cwd); put(2, "\n"); return }
+    syscall(nr.LINUX_NR_EXECVE, path, argv, env)
+    put(2, "cannot execute "); put(2, path); put(2, "\n")
+}
+
+fn check_result(a: *Arena, s: *Step, argv: **u8, raw: i64, started: bool,
+                out: *Buffer, err: *Buffer, verbose: bool) -> bool {
+    let expected = if s.status == null { 0 } else { s.status.number }
+    let code = (raw >> 8) & 255
+    let signal = raw & 127
+    var field: *u8 = null
+    var token: *Token = null
+    if !started { field = "command could not start" }
+    else if signal != 0 { field = join(a, "killed by signal ", int_string(a, signal)) }
+    else if code != expected {
+        field = join(a, "expected status ", join(a, int_string(a, expected),
+                     join(a, ", got ", int_string(a, code))))
+    } else if !matches_bytes(out, s.output, s.output_contains) {
+        field = if s.output_contains { "expected stdout to contain " } else { "expected stdout " }
+        token = s.output
+    } else if !matches_bytes(err, s.diagnostic, s.error_contains) {
+        field = if s.error_contains { "expected stderr to contain " } else { "expected stderr " }
+        token = s.diagnostic
+    }
+    if field == null {
+        if verbose {
+            write_all(1, out.data, out.len)
+            write_all(2, err.data, err.len)
+        }
+        return true
+    }
+    location(s.site)
+    put(2, field)
+    if token != null { preview(a, token.text, token.size) }
+    put(2, "\n  command")
+    var i = 0
+    while argv[i] != null {
+        put(2, " "); preview(a, argv[i], length(argv[i])); i += 1
+    }
+    put(2, "\n  stdout  "); preview(a, out.data, out.len)
+    put(2, "\n  stderr  "); preview(a, err.data, err.len)
+    put(2, "\n")
+    return false
+}
+
+// Separate memfds handle arbitrary bytes and avoid a full stdout pipe
+// deadlocking a program that is still reading stdin. The close-on-exec
+// pipe distinguishes a failed launch from an intentional exit 126 or 127.
+fn process(a: *Arena, cwd: *u8, env: **u8, argv: **u8, s: *Step, capture: bool, verbose: bool) -> bool {
+    let path = resolve_tool(a, cwd, env, argv[0])
+    if path == null || !executable(path) { return problem(s.site, "cannot execute ", argv[0]) }
+    let f = alloc_one(Streams, a)
+    f.input = -1; f.output = -1; f.diagnostic = -1
+    if capture || s.input != null {
+        f.input = os_memfd("jbuild-stdin")
+        f.output = os_memfd("jbuild-stdout")
+        f.diagnostic = os_memfd("jbuild-stderr")
+        if f.input < 0 || f.output < 0 || f.diagnostic < 0 ||
+           (s.input != null && (!write_all(f.input, s.input.text, s.input.size) ||
+             syscall(nr.LINUX_NR_LSEEK, f.input, 0, 0) < 0)) {
+            close_streams(f)
+            return problem(s.site, "cannot prepare streams for ", argv[0])
+        }
+    }
+    var pipe = zeroed(Pipe)
+    if os_pipe(&pipe) != 0 {
+        close_streams(f)
+        return problem(s.site, "cannot create a pipe for ", argv[0])
+    }
+    let pid = os_fork()
+    if pid == 0 {
+        if s.timeout > 0 { syscall(nr.LINUX_NR_SETPGID, 0, 0) }
+        if f.input < 0 || (redirect_stream(f.input, 0) && redirect_stream(f.output, 1) &&
+                           redirect_stream(f.diagnostic, 2)) {
+            launch(path, cwd, argv, env)
+        }
+        os_write(pipe.write_fd, "!", 1)
+        exit(126)
+    }
+    os_close(pipe.write_fd)
+    var raw = 0
+    let done = pid > 0 && wait_for(pid, &raw, s.timeout)
+    var byte = 0
+    let started = done && os_read(pipe.read_fd, (&byte) as *u8, 1) == 0
+    os_close(pipe.read_fd)
+    var out = buffer(a)
+    var err = buffer(a)
+    if f.output >= 0 {
+        out = read_stream(a, f.output)
+        err = read_stream(a, f.diagnostic)
+    }
+    close_streams(f)
+    if !done {
+        if pid > 0 && s.timeout > 0 { return problem(s.site, "command timed out: ", argv[0]) }
+        return problem(s.site, "cannot wait for ", argv[0])
+    }
+    if out == null || err == null { return problem(s.site, "unreadable output or over 16 MiB: ", argv[0]) }
+    return check_result(a, s, argv, raw, started, out, err, verbose)
+}
