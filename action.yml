@@ -28,7 +28,7 @@ runs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop-script
-        ref: 287572aef5380b756695cbd5220fb11b99e787a4
+        ref: 0a3b275bc430dbe506a783ac91e5e4459cee0002
         path: out/tools/jihoop-script
         persist-credentials: false
     - name: Stage the pinned Script runtime and both standard libraries
