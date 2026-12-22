@@ -34,8 +34,10 @@ jbuild --version
 jbuild -C jbuild test --list
 ```
 
-[bootstrap](bootstrap) uses the bundled native seed. If you already have
-a compiler, set `JIHOOP` to its absolute path or put `jihoop` on `PATH`.
+[bootstrap](bootstrap) uses the native seed in the sibling Jihoop checkout.
+The [GitHub Action](action.yml) builds with Jihoop 0.13.0. To use that
+same version locally, check out `v0.13.0` in `jihoop` before bootstrapping.
+To select an installed compiler, set `JIHOOP` to its absolute path.
 The first build fetches the source pinned in [jihoop.lock](jihoop.lock)
 from the local history when available. Building jbuild and the Jihoop
 compiler requires no Script runtime.

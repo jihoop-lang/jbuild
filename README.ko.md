@@ -34,8 +34,10 @@ jbuild --version
 jbuild -C jbuild test --list
 ```
 
-[bootstrap](bootstrap)은 Jihoop에 포함된 네이티브 시드를 사용합니다.
-이미 컴파일러가 있다면 `JIHOOP`에 절대 경로를 지정하거나 `PATH`에 `jihoop`을 두세요.
+[bootstrap](bootstrap)은 이웃한 Jihoop 저장소의 네이티브 시드를 사용합니다.
+[GitHub 액션](action.yml)은 Jihoop 0.13.0으로 빌드합니다. 로컬에서도 같은 버전을
+쓰려면 부트스트랩 전에 `jihoop`에서 `v0.13.0` 태그를 체크아웃하세요.
+설치한 컴파일러를 선택하려면 `JIHOOP`에 절대 경로를 지정하세요.
 첫 빌드는 가능한 경우 [jihoop.lock](jihoop.lock)의 커밋을 로컬 이력에서 가져옵니다.
 jbuild와 Jihoop 컴파일러는 Script 설치 없이 빌드할 수 있습니다.
 
