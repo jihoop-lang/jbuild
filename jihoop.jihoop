@@ -2,4 +2,4 @@ package "jbuild" {
     version "0.1.0"
     entry "src/main.jhp"
 }
-dep jihoop git "https://github.com/jihoop-lang/jihoop.git" tag "v0.13.0"
+dep jihoop git "https://github.com/jihoop-lang/jihoop.git" rev "c1849cb804be3283be9355f6eb2ad7d069a7cc48"

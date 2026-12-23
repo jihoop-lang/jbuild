@@ -267,6 +267,9 @@ version and the checkout must match the event commit. The
 runtime, stages the same native entry for Linux x86-64 and AArch64, checks
 the packages and publishes them to GitHub Releases. Each
 `out/release/NAME-COMMIT-ARCH-linux.tar.gz` has a matching `.sha256` file.
+Run `jbuild test stage/checksum` to check `env -C` and `sha256sum` on a
+small fixture without building a release. The check works with GNU
+coreutils and the uutils commands in Ubuntu 26.04.
 `stage --target` is reserved for installers built in GitHub Actions.
 
 [Apache-2.0](LICENSE)

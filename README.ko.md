@@ -260,7 +260,9 @@ tree "@gui/assets" "assets"
 [액션](action.yml)에 `release: 'true'`를 지정합니다. 테스트용 Script 런타임을
 생략하고 같은 네이티브 진입점을 Linux x86-64와 AArch64용으로 빌드합니다.
 `out/release/이름-커밋-아키텍처-linux.tar.gz`와 각 `.sha256` 파일을 확인한 뒤
-GitHub Releases에 게시합니다. `stage --target`은 GitHub Actions에서 설치기를
-만들 때만 쓸 수 있습니다.
+GitHub Releases에 게시합니다. `jbuild test stage/checksum`은 릴리스를 빌드하지
+않고 작은 파일로 `env -C`와 `sha256sum`을 검사합니다. GNU coreutils와
+Ubuntu 26.04의 uutils 명령을 모두 지원합니다. `stage --target`은 GitHub
+Actions에서 설치기를 만들 때만 쓸 수 있습니다.
 
 [Apache-2.0](LICENSE)

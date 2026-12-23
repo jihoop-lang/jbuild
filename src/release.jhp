@@ -1,5 +1,7 @@
 // A release is a pair of redistributable archives. Only a tag workflow
 // takes this path. A source install calls stage_program once for its host.
+include "checksum.jhp"
+
 fn github_actions(env: **u8) -> bool {
     let ci = linux_env(env, "GITHUB_ACTIONS")
     return ci != null && equal(ci, "true")
@@ -39,12 +41,7 @@ fn archive(d: *Distribution, work: *u8, output: *u8, arch: *u8) -> bool {
                 "--numeric-owner", "--mode=u=rwX,go=rX", "-czf", file, "-C", tree, ".", null]
     let env = environment_with(a, environment_with(a, d.env, "TAR_OPTIONS", null), "GZIP", null)
     if !process(a, d.root, env, &pack[0], alloc_one(Step, a), false, false) { return false }
-    let sum = join(a, file, ".sha256")
-    let fd = os_create_private(sum)
-    if fd < 0 { return false }
-    var digest = ["env", "-C", output, "sha256sum", name, null]
-    let ok = linux_run(a, "/usr/bin:/bin", env, &digest[0], fd, "release needs GNU coreutils")
-    return os_close(fd) == 0 && ok
+    return write_checksum(a, env, output, name)
 }
 
 fn stage_command(a: *Arena, dir: *u8, env: **u8, publishing: bool, n: i64, args: **u8) -> i64 {

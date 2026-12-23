@@ -1,0 +1,8 @@
+// The digest must name the downloadable file, without the CI working path.
+fn write_checksum(a: *Arena, env: **u8, dir: *u8, name: *u8) -> bool {
+    let fd = os_create_private(join(a, file_at(a, dir, name), ".sha256"))
+    if fd < 0 { return false }
+    var args = ["env", "-C", dir, "sha256sum", "--", name, null]
+    let ok = linux_run(a, "/usr/bin:/bin", env, &args[0], fd, "release needs env and sha256sum")
+    return os_close(fd) == 0 && ok
+}

@@ -24,6 +24,15 @@ group stage "Development builds, source installation and release boundaries" {
         exec "${self}" "release" status 1 diagnostic "match the package version"
         exec "test" "!" "-e" "out"
     }
+    test checksum "Write a portable SHA-256 line for a file in a directory with spaces" {
+        exec "mkdir" "package files"
+        write "package files/sample" "abc"
+        exec "${jihoop}" "run" "--offline" "${root}/tests/checksum.jhp" stdout "" stderr ""
+        exec "cat" "package files/sample.sha256" stdout "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  sample\n"
+        cwd "${tmp}/package files"
+        env "LC_ALL" "C"
+        exec "sha256sum" "-c" "sample.sha256" stdout "sample: OK\n"
+    }
     test profiles "Use the development optimization by default and optimize one host program for installation" {
         write "compiler" `#!/bin/sh
 printf '%s\n' "$@"
