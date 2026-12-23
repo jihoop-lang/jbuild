@@ -47,8 +47,7 @@ fn resource_path(path: *u8) -> bool {
 fn recipe(d: *Distribution) {
     let a = d.mem
     let file = file_at(a, d.root, "release.jbuild")
-    if file_kind(a, file) == 0 { return }
-    if !regular_file(a, file) { fatal("expected a regular release.jbuild file") }
+    if !regular_file(a, file) { return }
     let r = reader(a, read_source(a, file))
     var tail = &d.resources
     while r.tok.kind != TK_EOF {
@@ -113,6 +112,23 @@ fn resource_file(a: *Arena, root: *u8, relative: *u8, create: bool) -> *u8 {
     return file_at(a, below_dir(a, root, dir_name(a, relative), create), name)
 }
 
+// The manifest accepts ./ at a component boundary. Keep the entry's
+// original spelling for the receipt, but match the same installation.
+fn same_entry(x: *u8, y: *u8) -> bool {
+    var i = 0
+    var j = 0
+    while x[i] != 0 {
+        if i == 0 || x[i - 1] == '/' {
+            while has_prefix(x + i, "./") { i += 2 }
+            while has_prefix(y + j, "./") { j += 2 }
+        }
+        if x[i] != y[j] { return false }
+        i += 1
+        j += 1
+    }
+    return y[j] == 0
+}
+
 fn select_entry(d: *Distribution, entry: *u8, name: *u8) {
     let a = d.mem
     recipe(d)
@@ -131,7 +147,7 @@ fn select_entry(d: *Distribution, entry: *u8, name: *u8) {
     d.version = pkg.version
     // A tool selected from a larger repository has its own entry and
     // must not inherit resources intended for the primary command.
-    if src == null || !equal(d.entry, main_file) {
+    if src == null || !same_entry(d.entry, main_file) {
         d.resources = null
         d.stdlib = null
         d.libraries.len = 0

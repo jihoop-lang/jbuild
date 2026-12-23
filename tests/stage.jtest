@@ -137,8 +137,14 @@ library "math"`
     test relative "Support the same relative entry syntax as the project manifest" {
         exec "mv" "jihoop.jihoop" "old"
         write "jihoop.jihoop" `package "demo" { entry "./hello world.jhp" }`
-        exec "${self}" "stage" "--dest" "tree" "--offline"
+        write "LICENSE" "kept"
+        write "release.jbuild" `copy "LICENSE" "LICENSE"`
+        exec "${self}" "stage" "--dest" "tree" "--entry" "hello world.jhp" "--offline"
         exec "./tree/bin/demo" status 23
+        exec "cat" "tree/LICENSE" stdout "kept"
+        exec "${self}" "stage" "--dest" "alt" "--entry" "././hello world.jhp" "--offline"
+        exec "cat" "alt/LICENSE" stdout "kept"
+        exec "cat" "alt/package.jbuild" contains `entry "././hello world.jhp"`
     }
     test data "Reject commands in the installation recipe without executing them" {
         write "release.jbuild" `exec "touch" "ran"`
