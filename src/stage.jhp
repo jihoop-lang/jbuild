@@ -1,0 +1,276 @@
+// Installation uses a small data-only recipe. A source checkout never
+// chooses the builder or runs a command from its development/test plan.
+import std.directory { open_dir, next_file, close_dir }
+
+struct Resource {
+    site: *Token
+    source: *u8
+    dest: *u8
+    tree: bool
+    next: *Resource
+}
+
+struct Distribution {
+    mem: *Arena
+    root: *u8
+    env: **u8
+    manifest: *u8
+    version_file: *u8
+    stdlib: *Resource
+    name: *u8
+    entry: *u8
+    version: *u8
+    resources: *Resource
+    libraries: Words
+    offline: bool
+    revision: *u8
+}
+
+// Destinations have one spelling. Never walk up, follow a link or copy
+// the dependency cache or Git metadata as part of a resource tree.
+fn resource_depth(path: *u8) -> i64 {
+    if !package_file(path) { return 0 }
+    var i = 0
+    var depth = 1
+    while path[i] != 0 {
+        if (i == 0 || path[i - 1] == '/') && path[i] == '.' && path[i + 1] == '/' { return 0 }
+        if path[i] == '/' { depth += 1 }
+        i += 1
+    }
+    return if depth <= 32 { depth } else { 0 }
+}
+
+fn resource_path(path: *u8) -> bool {
+    return resource_depth(path) > 0
+}
+
+fn recipe(d: *Distribution) {
+    let a = d.mem
+    let file = file_at(a, d.root, "release.jbuild")
+    if file_kind(a, file) == 0 { return }
+    if !regular_file(a, file) { fatal("expected a regular release.jbuild file") }
+    let r = reader(a, read_source(a, file))
+    var tail = &d.resources
+    while r.tok.kind != TK_EOF {
+        let site = r.tok
+        if take(r, "manifest") {
+            if d.manifest != null { error(site, "duplicate manifest") }
+            d.manifest = read_string(r)
+            if !resource_path(d.manifest) { error(site, "expected a manifest directory inside the project") }
+        } else if take(r, "version_file") {
+            if d.version_file != null { error(site, "duplicate version_file") }
+            d.version_file = read_string(r)
+            if !resource_path(d.version_file) { error(site, "expected a version file inside the project") }
+        } else if take(r, "stdlib") {
+            if d.stdlib != null { error(site, "duplicate stdlib") }
+            d.stdlib = alloc_one(Resource, a)
+            d.stdlib.site = site
+            d.stdlib.source = read_string(r)
+            if !resource_path(d.stdlib.source) || d.stdlib.source[0] != '@' {
+                error(site, "expected @dependency/path to a standard library")
+            }
+        } else if take(r, "copy") || take(r, "tree") {
+            let item = alloc_one(Resource, a)
+            item.site = site
+            item.tree = token_spelling(site, "tree")
+            item.source = read_string(r)
+            item.dest = read_string(r)
+            if !resource_path(item.source) || !resource_path(item.dest) {
+                error(site, "expected paths inside the package")
+            }
+            *tail = item
+            tail = &item.next
+        } else if take(r, "library") {
+            let name = read_string(r)
+            if !valid_alias(name) { error(site, "expected a library name") }
+            var i = 0
+            while i < d.libraries.len {
+                if equal(name, d.libraries.data[i]) { error(site, "duplicate library") }
+                i += 1
+            }
+            add_word(a, &d.libraries, name)
+        } else { error(site, "expected manifest, version_file, stdlib, copy, tree or library") }
+    }
+}
+
+fn below_dir(a: *Arena, root: *u8, relative: *u8, create: bool) -> *u8 {
+    var dir = root
+    var i = 0
+    while relative[i] != 0 {
+        let start = i
+        while relative[i] != 0 && relative[i] != '/' { i += 1 }
+        dir = file_at(a, dir, substring(a, relative + start, i - start))
+        if create { make_dir(a, dir) }
+        else if file_kind(a, dir) != DIRECTORY { fatal(join(a, "expected a directory at ", dir)) }
+        if relative[i] != 0 { i += 1 }
+    }
+    return dir
+}
+
+fn resource_file(a: *Arena, root: *u8, relative: *u8, create: bool) -> *u8 {
+    let name = final_component(relative)
+    if name == relative { return file_at(a, root, name) }
+    return file_at(a, below_dir(a, root, dir_name(a, relative), create), name)
+}
+
+fn select_entry(d: *Distribution, entry: *u8, name: *u8) {
+    let a = d.mem
+    recipe(d)
+    let dir = if d.manifest == null { d.root } else { below_dir(a, d.root, d.manifest, false) }
+    let src = manifest_in(a, dir, null)
+    if src == null && (entry == null || d.manifest != null) { fatal("expected jihoop.jihoop or --entry FILE") }
+    let pkg = parse_manifest(a, dir, src)
+    let main_file = if d.manifest == null { pkg.entry } else { file_at(a, d.manifest, pkg.entry) }
+    d.entry = if entry == null { main_file } else { entry }
+    if !package_file(d.entry) || (!has_suffix(d.entry, ".jhp") && !has_suffix(d.entry, ".jhps")) {
+        fatal("expected a .jhp or .jhps entry inside the package")
+    }
+    let path = resource_file(a, d.root, d.entry, false)
+    if !regular_file(a, path) { fatal(join(a, "entry not found: ", d.entry)) }
+    d.name = if name == null { pkg.name } else { name }
+    d.version = pkg.version
+    // A tool selected from a larger repository has its own entry and
+    // must not inherit resources intended for the primary command.
+    if src == null || !equal(d.entry, main_file) {
+        d.resources = null
+        d.stdlib = null
+        d.libraries.len = 0
+        if name == null {
+            let file = final_component(d.entry)
+            d.name = substring(a, file, length(file) - if has_suffix(file, ".jhps") { 5 } else { 4 })
+        }
+    } else if d.version_file != null {
+        let file = resource_file(a, d.root, d.version_file, false)
+        if !regular_file(a, file) { fatal("missing version file") }
+        let text = read_text_file(a, file)
+        if text == null { fatal("invalid version file") }
+        let n = length(text)
+        if n > 0 && text[n - 1] == 10 { text[n - 1] = 0 }
+        if !plain_text(text) { fatal("expected one version line") }
+        d.version = text
+    }
+    if !package_name(d.name) { fatal("invalid program name, use --name NAME") }
+}
+
+fn copy_tree(a: *Arena, src: *u8, dst: *u8, block: *u8, depth: i64) -> bool {
+    if depth > 32 { return false }
+    let kind = file_kind(a, src)
+    if kind == DIRECTORY {
+        make_dir(a, dst)
+        let dir = open_dir(a, src)
+        if dir.error != 0 { return false }
+        var ok = true
+        while ok {
+            let name = next_file(dir)
+            if name == null { break }
+            ok = resource_path(name) && copy_tree(a, file_at(a, src, name), file_at(a, dst, name), block, depth + 1)
+        }
+        return close_dir(dir) == 0 && ok
+    }
+    if kind != REGULAR_FILE { return false }
+    let input = os_open(src)
+    if input < 0 { return false }
+    let output = os_create_private(dst)
+    if output < 0 { os_close(input); return false }
+    var ok = true
+    while true {
+        let n = os_read(input, block, 65536)
+        if n == -4 { continue }
+        if n == 0 { break }
+        if n < 0 || !write_all(output, block, n) { ok = false; break }
+    }
+    os_close(input)
+    return os_close(output) == 0 && ok
+}
+
+// Only a compiler's declared standard library can need an early fetch.
+// Resources copied after compilation must already be available offline.
+fn resource_source(d: *Distribution, item: *Resource) -> *u8 {
+    let a = d.mem
+    let path = item.source
+    if path[0] != '@' { return resource_file(a, d.root, path, false) }
+    var n = 1
+    while path[n] != 0 && path[n] != '/' { n += 1 }
+    let alias = substring(a, path + 1, n - 1)
+    if path[n] == 0 || !valid_alias(alias) { error(item.site, "expected @dependency/path") }
+    let pr = project_for(a, d.env, file_at(a, d.root, d.entry), d.offline || item != d.stdlib, null)
+    if pr.root == null { error(item.site, "missing package for dependency resource") }
+    let root = locked_directory(pr, alias, item.site)
+    if root == null { exit(1) }
+    return resource_file(a, root, path + n + 1, false)
+}
+
+fn metadata(d: *Distribution, arch: *u8) -> *Buffer {
+    let b = buffer(d.mem)
+    append_string(b, "package ")
+    quote_string(b, d.name)
+    append_string(b, " { entry ")
+    quote_string(b, d.entry)
+    if d.version != null { append_string(b, " version "); quote_string(b, d.version) }
+    append_string(b, " }\narch ")
+    quote_string(b, arch)
+    if d.revision != null { append_string(b, "\ncommit "); quote_string(b, d.revision) }
+    var i = 0
+    while i < d.libraries.len {
+        append_string(b, "\nlibrary ")
+        quote_string(b, d.libraries.data[i])
+        i += 1
+    }
+    push(b, 10)
+    return b
+}
+
+fn stage_program(d: *Distribution, dest: *u8, arch: *u8) -> bool {
+    let a = d.mem
+    let bin = file_at(a, dest, "bin")
+    if os_mkdir(bin) != 0 { return problem(null, "cannot create ", bin) }
+    let output = file_at(a, bin, d.name)
+    let script = has_suffix(d.entry, ".jhps")
+    let tool = if script { "jihoop-script" } else { "jihoop" }
+    // Do not search for compilers in the untrusted checkout's siblings.
+    let override = linux_env(d.env, if script { "JIHOOP_SCRIPT=" } else { "JIHOOP=" })
+    let compiler = resolve_tool(a, project_directory(a, "."), d.env, if override == null { tool } else { override })
+    if compiler == null { return problem(null, "cannot find ", tool) }
+    var args = [compiler, "build", "-O3", "--target", arch, file_at(a, d.root, d.entry), "-o", output,
+                if d.offline { "--offline" } else { null }, null]
+    var env = d.env
+    if d.stdlib != null {
+        let path = resource_source(d, d.stdlib)
+        if file_kind(a, path) != DIRECTORY { return problem(d.stdlib.site, "missing library ", path) }
+        env = environment_with(a, env, "JIHOOP_LIB", path)
+    }
+    if !process(a, d.root, env, &args[0], alloc_one(Step, a), false, false) { return false }
+    if !regular_file(a, output) || !executable(output) { return problem(null, "missing executable ", output) }
+    let block = alloc(a, 65536)
+    var item = d.resources
+    while item != null {
+        let src = resource_source(d, item)
+        if item.tree {
+            let from = project_directory(a, src)
+            let to = project_directory(a, dest)
+            if from == null || to == null || equal(from, to) || has_prefix(to, join(a, from, "/")) {
+                return problem(item.site, "missing tree or destination inside resource ", item.source)
+            }
+        }
+        let dst = resource_file(a, dest, item.dest, true)
+        if file_kind(a, src) != (if item.tree { DIRECTORY } else { REGULAR_FILE }) ||
+           !copy_tree(a, src, dst, block, resource_depth(item.dest)) {
+            return problem(item.site, "cannot copy resource ", item.source)
+        }
+        item = item.next
+    }
+    let lib = file_at(a, dest, "lib")
+    var i = 0
+    while i < d.libraries.len {
+        let name = d.libraries.data[i]
+        if file_kind(a, lib) != DIRECTORY || file_kind(a, file_at(a, lib, name)) != 0 {
+            return problem(null, "expected a free path in lib/ for ", name)
+        }
+        i += 1
+    }
+    let data = metadata(d, arch)
+    if !new_file(file_at(a, dest, "package.jbuild"), data.data, data.len) {
+        return problem(null, "cannot write package metadata in ", dest)
+    }
+    return true
+}

@@ -1,0 +1,155 @@
+group stage "Development builds, source installation and release boundaries" {
+    before {
+        env "JIHOOP" "${jihoop}"
+        env "JIHOOP_SCRIPT" "${script}"
+        cwd "${tmp}"
+        write "jihoop.jihoop" `package "hello" { version "1.0.0" entry "hello world.jhp" }`
+        write "hello world.jhp" `fn main() -> i64 { 23 }`
+        unset "GITHUB_ACTIONS"
+    }
+    test local "Reject a local release before reading a plan or creating build output" {
+        write "build.jbuild" `build { exec "touch" "ran" }`
+        env "CI" "true"
+        exec "${self}" "release" status 2 diagnostic "GitHub Actions version tag"
+        exec "${self}" "build" "--release" status 2 diagnostic "GitHub Actions version tag"
+        exec "${self}" "stage" "--dest" "files" "--target" "aarch64" status 2 diagnostic "GitHub Actions installers"
+        exec "test" "!" "-e" "files"
+        exec "test" "!" "-e" "out"
+        exec "test" "!" "-e" "ran"
+    }
+    test tag "Reject a tag for a different version before running any build" {
+        env "GITHUB_ACTIONS" "true"
+        env "GITHUB_REF" "refs/tags/v2.0.0"
+        env "GITHUB_SHA" "0123456789012345678901234567890123456789"
+        exec "${self}" "release" status 1 diagnostic "match the package version"
+        exec "test" "!" "-e" "out"
+    }
+    test profiles "Use the development optimization by default and optimize one host program for installation" {
+        write "compiler" `#!/bin/sh
+printf '%s\n' "$@"
+exec "$REAL_COMPILER" "$@"
+`
+        exec "chmod" "+x" "compiler"
+        env "REAL_COMPILER" "${jihoop}"
+        env "JIHOOP" "${tmp}/compiler"
+        exec "${self}" "build" stdout "build\n-O0\n"
+        exec "${self}" "stage" "--dest" "files" "--offline" contains "build\n-O3\n"
+        exec "./files/bin/hello" status 23
+        exec "./out/hello" status 23
+        exec "${self}" "stage" "--dest" "files" status 1 diagnostic "already exists"
+        exec "./files/bin/hello" status 23
+    }
+    test isolated "Ignore development targets, missing test includes and a testing manifest with no compositor" {
+        write "build.jbuild" `build { exec "touch" "ran" }
+include "tests/missing.jtest"`
+        exec "mkdir" "testing" "fonts"
+        write "testing/jihoop.jihoop" `dep jway path "../missing"`
+        write "fonts/한 글" "hello"
+        write "release.jbuild" `tree "fonts" "assets"`
+        exec "${self}" "stage" "--offline" "--dest" "my app"
+        exec "./my app/bin/hello" status 23
+        exec "cat" "my app/assets/한 글" stdout "hello"
+        exec "cat" "my app/package.jbuild" contains "version \"1.0.0\""
+        exec "test" "!" "-e" "my app/testing"
+        exec "test" "!" "-e" "out"
+        exec "test" "!" "-e" "ran"
+    }
+    test dependency "Resolve an aliased package asset separately from the root resource tree" {
+        exec "mkdir" "graphics" "terminal"
+        write "graphics/message" "from graphics"
+        write "terminal/jihoop.jihoop" `package "term" { entry "main.jhp" }
+dep gfx path "../graphics"`
+        write "terminal/main.jhp" `fn main() -> i64 { 0 }`
+        write "terminal/release.jbuild" `copy "@gfx/message" "assets/message"`
+        exec "${self}" "-C" "terminal" "stage" "--dest" "tree" "--offline"
+        exec "cat" "terminal/tree/assets/message" stdout "from graphics"
+    }
+    test compiler "Use a nested compiler manifest and the same standard library in the build and installed tree" {
+        exec "mkdir" "-p" "compiler" "base/lib/std" "lib/std"
+        write "compiler/jihoop.jihoop" `package "driver" { entry "main.jhp" }
+dep core path "../base"`
+        write "base/lib/std/answer.jhp" `pub fn answer() -> i64 { 42 }`
+        write "lib/std/extra.jhp" `pub fn extra() -> i64 { 4 }`
+        write "compiler/main.jhp" `import "@std/answer.jhp" { answer }
+fn main() -> i64 { answer() }`
+        write "VERSION" "2.1.0\n"
+        write "release.jbuild" `manifest "compiler"
+version_file "VERSION"
+stdlib "@core/lib"
+tree "@core/lib" "lib"
+tree "lib" "lib"
+library "math"`
+        exec "${self}" "stage" "--dest" "tree" "--offline"
+        exec "./tree/bin/driver" status 42
+        exec "cmp" "tree/lib/std/answer.jhp" "base/lib/std/answer.jhp"
+        exec "cmp" "tree/lib/std/extra.jhp" "lib/std/extra.jhp"
+        exec "cat" "tree/package.jbuild" contains `entry "compiler/main.jhp" version "2.1.0"`
+        exec "cat" "tree/package.jbuild" contains `library "math"`
+    }
+    test unlocked "Never fetch an unpinned compiler library before building the application" {
+        exec "mkdir" "compiler"
+        write "compiler/jihoop.jihoop" `package "driver" { entry "main.jhp" }
+dep core git "https://example.invalid/core.git" branch "main"`
+        write "compiler/main.jhp" `fn main() -> i64 { 0 }`
+        write "release.jbuild" `manifest "compiler"
+stdlib "@core/lib"`
+        exec "${self}" "stage" "--dest" "tree" "--offline" status 1 diagnostic "missing matching pin for core"
+        exec "test" "!" "-e" "tree"
+        exec "test" "!" "-e" "compiler/.jihoop"
+    }
+    test alternate "A standalone Script entry does not inherit the main program's resources" {
+        write "release.jbuild" `tree "unavailable" "share"`
+        write "tool file.jhps" `println(args[0])`
+        exec "${self}" "stage" "--dest" "tree" "--name" "tool" "--entry" "tool file.jhps" "--offline"
+        exec "./tree/bin/tool" "한 글" stdout "한 글\n"
+        exec "test" "!" "-e" "tree/share"
+    }
+    test traversal "Reject parent paths in a resource destination" {
+        write "release.jbuild" `copy "hello world.jhp" "../escape"`
+        exec "${self}" "stage" "--dest" "tree" status 1 diagnostic "inside the package"
+        exec "test" "!" "-e" "escape"
+        exec "test" "!" "-e" "tree"
+    }
+    test recursive "Refuse to copy an installation back into the original resource tree" {
+        exec "mkdir" "share"
+        write "share/message" "keep"
+        write "release.jbuild" `tree "share" "files"`
+        exec "${self}" "stage" "--dest" "share/app" status 1 diagnostic "destination inside resource"
+        exec "ls" "share" stdout "message\n"
+        exec "cat" "share/message" stdout "keep"
+    }
+    test library "Require one free destination for each library link" {
+        write "release.jbuild" `library "math"`
+        exec "${self}" "stage" "--dest" "tree" status 1 diagnostic "free path in lib/"
+        exec "test" "!" "-e" "tree"
+    }
+    test collision "Never replace an installed resource with a library link" {
+        write "release.jbuild" `copy "hello world.jhp" "lib/math"
+library "math"`
+        exec "${self}" "stage" "--dest" "tree" status 1 diagnostic "free path in lib/"
+        exec "test" "!" "-e" "tree"
+    }
+    test duplicate "Require library names to be unique" {
+        write "release.jbuild" `library "math" library "math"`
+        exec "${self}" "stage" "--dest" "tree" status 1 diagnostic "duplicate library"
+        exec "test" "!" "-e" "tree"
+    }
+    test relative "Support the same relative entry syntax as the project manifest" {
+        exec "mv" "jihoop.jihoop" "old"
+        write "jihoop.jihoop" `package "demo" { entry "./hello world.jhp" }`
+        exec "${self}" "stage" "--dest" "tree" "--offline"
+        exec "./tree/bin/demo" status 23
+    }
+    test data "Reject commands in the installation recipe without executing them" {
+        write "release.jbuild" `exec "touch" "ran"`
+        exec "${self}" "stage" "--dest" "tree" status 1 diagnostic "expected manifest"
+        exec "test" "!" "-e" "ran"
+    }
+    test link "Refuse symlinked resources and clean up the partial tree" {
+        exec "ln" "-s" "hello world.jhp" "link"
+        write "release.jbuild" `copy "link" "message"`
+        exec "${self}" "stage" "--dest" "tree" status 1 diagnostic "cannot copy resource"
+        exec "test" "!" "-e" "tree"
+        exec "find" "." "-name" "tree.tmp.*" stdout ""
+    }
+}

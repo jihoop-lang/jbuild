@@ -3,6 +3,8 @@ fn usage(fd: i64) -> i64 {
 
   jbuild [-C DIR] build [TARGET | FILE] [-O0 | -O3] [--offline] [--target ARCH] [-o FILE]
   jbuild [-C DIR] run [TARGET | FILE] [-O0 | -O3] [--offline] [-- ARG ...]
+  jbuild [-C DIR] stage --dest DIR [--entry FILE] [--name NAME] [--offline] [--target ARCH]
+  jbuild [-C DIR] release
   jbuild [-C DIR] test [GROUP | GROUP/TEST ...] [--filter TEXT] [-v]
   jbuild [-C DIR] test --all
   jbuild [-C DIR] test --list [--json] [--filter TEXT] [GROUP | GROUP/TEST ...]
@@ -10,6 +12,9 @@ fn usage(fd: i64) -> i64 {
   jbuild [-C DIR] test --show GROUP/TEST
 
 Read jihoop.jihoop for the entry, build.jbuild for targets and tests.
+build and run use the development profile. stage prepares one host installation.
+release (build --release) builds Linux archives on GitHub Actions version tags only.
+stage --target is for CI installers. Local staging always uses the host.
 Use build --list for custom targets. Pass their arguments after --.
 test runs the default groups. --all also runs optional groups.
 --filter matches a substring of an ID, test description or group description.
@@ -151,11 +156,18 @@ fn command(a: *Arena, n: i64, args: **u8, env: **u8) -> i64 {
     if equal(action, "--version") { println("jbuild 0.1.0"); return 0 }
     if equal(action, "--help") || equal(action, "-h") || equal(action, "help") ||
        (i < n && equal(args[i], "--help")) { return usage(1) }
-    if !equal(action, "build") && !equal(action, "run") && !equal(action, "test") {
+    let staging = equal(action, "stage") || equal(action, "release")
+    if !staging && !equal(action, "build") && !equal(action, "run") && !equal(action, "test") {
         return usage(2)
     }
     let dir = project_directory(a, base)
     if dir == null { problem(null, "cannot open directory ", base); return 2 }
+    // Installation is data-only. Do not load or execute development plans,
+    // even when staging a file inside another checkout.
+    if staging { return stage_command(a, dir, env, equal(action, "release"), n - i, args + i) }
+    if equal(action, "build") && i + 1 == n && equal(args[i], "--release") {
+        return stage_command(a, dir, env, true, 0, null)
+    }
     let p = load_plan(a, dir, project_root(a, dir), "", equal(action, "test"))
     if equal(action, "test") { return test_command(p, n - i, args + i, env) }
     let j = session(a, p, env, false, false)

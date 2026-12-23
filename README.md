@@ -35,8 +35,8 @@ jbuild -C jbuild test --list
 ```
 
 [bootstrap](bootstrap) uses the native seed in the sibling Jihoop checkout.
-The [GitHub Action](action.yml) builds with Jihoop 0.13.0. To use that
-same version locally, check out `v0.13.0` in `jihoop` before bootstrapping.
+The [GitHub Action](action.yml) pins a Jihoop 0.14 compiler with
+`std.socket_stream`. The package API has its own pin in `jihoop.lock`.
 To select an installed compiler, set `JIHOOP` to its absolute path.
 The first build fetches the source pinned in [jihoop.lock](jihoop.lock)
 from the local history when available. Building jbuild and the Jihoop
@@ -196,7 +196,7 @@ group streams "Process contracts" {
 
 ## Builds and targets
 
-`jbuild build` uses the manifest entry at `-O3` and `jbuild run -- ARG ...`
+`jbuild build` uses the manifest entry at `-O0` for development and `jbuild run -- ARG ...`
 starts the result in the caller's directory. The extension selects the
 compiler. Try `jbuild build file.jhp -o out/demo`, `jbuild run file.jhps -- ARG`,
 `jbuild build --target wasm32` or `jbuild build --offline -O0`. Explicit
@@ -228,5 +228,45 @@ In paths, arguments and environment values, use `${root}`, `${bin}`,
 Script bodies are literal. Helpers can read `JBUILD`, `JBUILD_ROOT` and
 `JBUILD_TMP`. Temporary files are removed after the run. Tests can run
 arbitrary local commands, so review unfamiliar plans with `--show` first.
+
+## Install a program or publish a release
+
+`jpm install NAME --source` asks jbuild to stage one optimized program for
+the host. To inspect the same files in a fresh directory, run
+`jbuild stage --dest files` at the project root. Both paths use `-O3`.
+They leave `out/` alone and skip `build.jbuild`, test plans and test
+manifests. Keep development dependencies in a separate manifest such as
+`testing/jihoop.jihoop`. The compiler resolves the program's own dependencies
+using its lock. Add `--offline` to require cached dependencies.
+
+The default installation contains `bin/NAME` and `package.jbuild`. For
+runtime files, add a data-only `release.jbuild`. For example, jterm ships
+the fonts from the same gui revision it compiles against.
+
+```text
+tree "@gui/assets" "assets"
+```
+
+- `copy "registry.jpm" "bin/registry.jpm"` copies one regular file.
+  `tree` copies a directory. A source starts at the project root or at a
+  named dependency with `@alias/`. Destinations start at the installation
+  root. Trees may share directories. Links and file collisions are rejected.
+- `manifest "compiler"` selects a nested manifest. `version_file "bootstrap/VERSION"`
+  reads the package version from one line. `stdlib "@jihoop/lib"` selects
+  the compiler's pinned standard library. `library "libmath"` reserves
+  `lib/libmath` for a link to the library managed by jpm.
+- `--name NAME` changes the installed command. `--entry FILE` can select a
+  standalone program and skips the main entry's resources when it differs.
+  Staging finds compilers via `JIHOOP`, `JIHOOP_SCRIPT` or `PATH`.
+
+Only a version tag in GitHub Actions can run `jbuild release` (also
+`jbuild build --release`). The tag must be `v` followed by the package
+version and the checkout must match the event commit. The
+[release workflow](.github/workflows/release.yml) uses the
+[action](action.yml) with `release: 'true'`. It skips the Script test
+runtime, stages the same native entry for Linux x86-64 and AArch64, checks
+the packages and publishes them to GitHub Releases. Each
+`out/release/NAME-COMMIT-ARCH-linux.tar.gz` has a matching `.sha256` file.
+`stage --target` is reserved for installers built in GitHub Actions.
 
 [Apache-2.0](LICENSE)

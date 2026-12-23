@@ -108,8 +108,22 @@ fn context(a: *Arena, j: *Session, tmp: *u8, variant: *u8) -> *Context {
     return c
 }
 
-// Resolve just the named compiler edge. Other tools in a site manifest
-// need not be downloaded to build a library. Never advance a moving ref.
+// Resolve one declared edge without advancing a moving ref. The same
+// rule selects the development toolchain and the files in a distribution.
+fn locked_directory(pr: *Project, alias: *u8, site: *Token) -> *u8 {
+    let dep = dependency(pr.root, alias)
+    if dep == null { problem(site, "undeclared dependency ", alias); return null }
+    if dep.git && !equal(dep.selector, "rev") {
+        read_lock(pr)
+        let pin = find_pin(pr.previous, alias)
+        if pin == null || !same_request(pin.dep, dep) {
+            problem(site, "missing matching pin for ", alias)
+            return null
+        }
+    }
+    return dependency_directory(pr, pr.root, alias, dep)
+}
+
 fn core_source(j: *Session) -> *u8 {
     if j.core != null { return j.core }
     let a = j.mem
@@ -122,17 +136,7 @@ fn core_source(j: *Session) -> *u8 {
     pr.env = j.env
     pr.root = parse_manifest(a, dir, src)
     pr.manifest = src
-    let dep = dependency(pr.root, "jihoop")
-    if dep == null { problem(null, "missing jihoop dependency in ", dir); return null }
-    if dep.git && !equal(dep.selector, "rev") {
-        read_lock(pr)
-        let pin = find_pin(pr.previous, "jihoop")
-        if pin == null || !same_request(pin.dep, dep) {
-            problem(null, "missing matching jihoop pin in ", dir)
-            return null
-        }
-    }
-    j.core = dependency_directory(pr, pr.root, "jihoop", dep)
+    j.core = locked_directory(pr, "jihoop", null)
     return j.core
 }
 
@@ -208,7 +212,7 @@ fn manifest_build(j: *Session) -> bool {
     let tool = compiler_for(j, entry)
     if tool == null { return problem(null, "expected .jhp or .jhps entry, found ", entry) }
     let argv = alloc_array(*u8, j.mem, 4)
-    argv[0] = tool; argv[1] = "build"; argv[2] = "-O3"
+    argv[0] = tool; argv[1] = "build"; argv[2] = "-O0"
     let step = alloc_one(Step, j.mem)
     return process(j.mem, j.plan.root, j.env, argv, step, j.testing, j.verbose)
 }

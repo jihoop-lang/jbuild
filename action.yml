@@ -1,17 +1,27 @@
 name: Set up jbuild
-description: Bootstrap jbuild, Jihoop and an optional Jihoop Script runtime on Linux
+description: Set up jbuild on Linux or publish a tagged native package
 inputs:
   script:
     description: Install a Script runtime for callers other than the Script compiler itself
     required: false
     default: 'true'
+  release:
+    description: Build and publish both Linux binaries on a version tag without test tools
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
+    - name: Require a pushed version tag for publishing
+      if: inputs.release == 'true'
+      shell: bash
+      run: |
+        [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]
+        test "$(git rev-parse --verify "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop
-        ref: 65648034749e512a0c4be75699bbaaa5cc3d88e9 # v0.13.0
+        ref: e1eae54a6c4b73e80dd5f22510fcfcc362139dfe # Jihoop 0.14 with std.socket_stream
         # The compiler, jbuild API and Script runtime have independent locks.
         fetch-depth: 0
         path: out/tools/jihoop
@@ -22,9 +32,10 @@ runs:
         core="$GITHUB_WORKSPACE/out/tools/jihoop"
         "$GITHUB_ACTION_PATH/bootstrap" "$core"
         echo "$GITHUB_ACTION_PATH/out" >> "$GITHUB_PATH"
+        echo "JBUILD_SOURCE=$GITHUB_ACTION_PATH" >> "$GITHUB_ENV"
         echo "$core/out" >> "$GITHUB_PATH"
         echo "JIHOOP=$core/out/jihoop" >> "$GITHUB_ENV"
-    - if: inputs.script == 'true'
+    - if: inputs.script == 'true' && inputs.release != 'true'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop-script
@@ -32,7 +43,7 @@ runs:
         path: out/tools/jihoop-script
         persist-credentials: false
     - name: Stage the pinned Script runtime and both standard libraries
-      if: inputs.script == 'true'
+      if: inputs.script == 'true' && inputs.release != 'true'
       shell: bash
       run: |
         cd out/tools/jihoop-script
@@ -40,3 +51,30 @@ runs:
         env -u JIHOOP jbuild build
         echo "$PWD/out/bin" >> "$GITHUB_PATH"
         echo "JIHOOP_SCRIPT=$PWD/out/bin/jihoop-script" >> "$GITHUB_ENV"
+    - name: Build and check both Linux packages for this tag
+      if: inputs.release == 'true'
+      shell: bash
+      run: |
+        jbuild release
+        git diff --exit-code HEAD --
+        test -z "$(git ls-files --others --exclude-standard -- '*jihoop.lock')"
+        cd out/release
+        sha256sum -c ./*.sha256
+        name=${GITHUB_REPOSITORY##*/}
+        for arch in x86_64 aarch64; do
+          package="$name-$GITHUB_SHA-$arch-linux.tar.gz"
+          test -s "$package.sha256"
+          tar -tzf "$package" ./package.jbuild "./bin/$name"
+          tar -xOzf "$package" "./bin/$name" > "$RUNNER_TEMP/check-$arch"
+          machine='X86-64'
+          if [ "$arch" = aarch64 ]; then machine='AArch64'; fi
+          LC_ALL=C readelf -h "$RUNNER_TEMP/check-$arch" | grep 'Machine:' | grep -F "$machine"
+        done
+    - name: Publish the verified archives and their SHA-256 files
+      if: inputs.release == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+          out/release/*.tar.gz out/release/*.tar.gz.sha256

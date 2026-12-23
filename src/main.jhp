@@ -9,6 +9,8 @@ include "@jihoop/compiler/pkg/api.jhp"
 include "plan.jhp"
 include "process.jhp"
 include "execute.jhp"
+include "stage.jhp"
+include "release.jhp"
 include "catalog.jhp"
 include "cli.jhp"
 
