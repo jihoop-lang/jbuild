@@ -1,6 +1,6 @@
 # jbuild
 
-[한국어](README.ko.md) · [The Jihoop Project](https://jihoop-lang.github.io/)
+[Manual](https://jihoop-lang.github.io/jbuild/) · [한국어](README.ko.md) · [The Jihoop Project](https://jihoop-lang.github.io/)
 
 Build and run [Jihoop](https://github.com/jihoop-lang/jihoop) and
 [Jihoop Script](https://github.com/jihoop-lang/jihoop-script) projects.
