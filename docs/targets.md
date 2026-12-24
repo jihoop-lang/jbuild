@@ -1,0 +1,38 @@
+# Build, run and define targets
+
+`jbuild build` uses the manifest entry at `-O0` for development and `jbuild run -- ARG ...`
+starts the result in the caller's directory. The extension selects the
+compiler. Try `jbuild build file.jhp -o out/demo`, `jbuild run file.jhps -- ARG`,
+`jbuild build --target wasm32` or `jbuild build --offline -O0`. Explicit
+files and compiler flags go directly to the selected compiler. Without
+`-o`, a standalone file builds to `out/NAME` or `out/NAME.wasm`.
+
+## Named targets
+
+Override `build` for a special project and list named targets with
+`jbuild build --list`. Use `program "out/NAME"` to set a custom executable.
+For example, run the target below with `jbuild run report -- "two words"`.
+
+```text
+target report "Run the local report generator" {
+    needs build
+    exec "${script}" "report.jhps" "${bin}" args
+}
+```
+
+`needs NAME` runs a target once per project invocation. `args` forwards
+arguments after `--`. The compiler lookup checks `JIHOOP` and
+`JIHOOP_SCRIPT`, then nearby sibling builds and `PATH`. A project that
+requires the exact Jihoop revision in a nested manifest can declare
+`toolchain "compiler"`. The lock supplies `${core}` and its seed supplies
+`${jihoop}` unless explicitly overridden.
+
+## Variables and paths
+
+In paths, arguments and environment values, use `${root}`, `${bin}`,
+`${tmp}` (one case), `${work}` (one project invocation), `${variant}`,
+`${source}`, `${jihoop}`, `${script}`, `${self}`, `${arch}` and `${path}`.
+`$$` means a literal dollar. File contents, stdin, expected streams and
+Script bodies are literal. Helpers can read `JBUILD`, `JBUILD_ROOT` and
+`JBUILD_TMP`. Temporary files are removed after the run. Tests can run
+arbitrary local commands, so review unfamiliar plans with `--show` first.
