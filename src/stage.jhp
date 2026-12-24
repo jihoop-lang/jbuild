@@ -1,6 +1,6 @@
 // Installation uses a small data-only recipe. A source checkout never
 // chooses the builder or runs a command from its development/test plan.
-import std.directory { open_dir, next_file, close_dir }
+import "@jihoop/lib/std/directory.jhp" { open_dir, next_file, close_dir, open_child }
 
 struct Resource {
     site: *Token
@@ -22,6 +22,7 @@ struct Distribution {
     version: *u8
     resources: *Resource
     libraries: Words
+    targets: Words
     offline: bool
     revision: *u8
 }
@@ -56,6 +57,16 @@ fn recipe(d: *Distribution) {
             if d.manifest != null { error(site, "duplicate manifest") }
             d.manifest = read_string(r)
             if !resource_path(d.manifest) { error(site, "expected a manifest directory inside the project") }
+        } else if take(r, "target") {
+            let target = target_id(read_string(r))
+            if !desktop_target(target) { error(site, "expected a macOS or Windows release target") }
+            let name = target_info(target).name
+            var i = 0
+            while i < d.targets.len {
+                if equal(name, d.targets.data[i]) { error(site, "duplicate release target") }
+                i += 1
+            }
+            add_word(a, &d.targets, name)
         } else if take(r, "version_file") {
             if d.version_file != null { error(site, "duplicate version_file") }
             d.version_file = read_string(r)
@@ -88,7 +99,7 @@ fn recipe(d: *Distribution) {
                 i += 1
             }
             add_word(a, &d.libraries, name)
-        } else { error(site, "expected manifest, version_file, stdlib, copy, tree or library") }
+        } else { error(site, "expected manifest, target, version_file, stdlib, copy, tree or library") }
     }
 }
 
@@ -161,14 +172,30 @@ fn select_entry(d: *Distribution, entry: *u8, name: *u8) {
         let text = read_text_file(a, file)
         if text == null { fatal("invalid version file") }
         let n = length(text)
-        if n > 0 && text[n - 1] == 10 { text[n - 1] = 0 }
+        if n > 0 && text[n - 1] == 10 {
+            text[n - 1] = 0
+            if n > 1 && text[n - 2] == 13 { text[n - 2] = 0 }
+        }
         if !plain_text(text) { fatal("expected one version line") }
         d.version = text
     }
     if !package_name(d.name) { fatal("invalid program name, use --name NAME") }
 }
 
-fn copy_tree(a: *Arena, src: *u8, dst: *u8, block: *u8, depth: i64) -> bool {
+fn windows_resource(path: *u8) -> bool {
+    var start = 0
+    var end = 0
+    while true {
+        while path[end] != 0 && path[end] != '/' { end += 1 }
+        if !windows_component(path + start, end - start) { return false }
+        if path[end] == 0 { return true }
+        end += 1
+        start = end
+    }
+    false
+}
+
+fn copy_tree(a: *Arena, src: *u8, dst: *u8, block: *u8, depth: i64, windows: bool) -> bool {
     if depth > 32 { return false }
     let kind = file_kind(a, src)
     if kind == DIRECTORY {
@@ -179,13 +206,18 @@ fn copy_tree(a: *Arena, src: *u8, dst: *u8, block: *u8, depth: i64) -> bool {
         while ok {
             let name = next_file(dir)
             if name == null { break }
-            ok = resource_path(name) && copy_tree(a, file_at(a, src, name), file_at(a, dst, name), block, depth + 1)
+            ok = resource_path(name) && (!windows || windows_resource(name)) &&
+                copy_tree(a, file_at(a, src, name), file_at(a, dst, name), block, depth + 1, windows)
         }
         return close_dir(dir) == 0 && ok
     }
     if kind != REGULAR_FILE { return false }
-    let input = os_open(src)
+    let parent = os_open_private(dir_name(a, src))
+    if parent < 0 { return false }
+    let input = open_child(parent, final_component(src))
+    os_close(parent)
     if input < 0 { return false }
+    if os_fd_info(input).kind != REGULAR_FILE { os_close(input); return false }
     let output = os_create_private(dst)
     if output < 0 { os_close(input); return false }
     var ok = true
@@ -236,15 +268,19 @@ fn metadata(d: *Distribution, arch: *u8) -> *Buffer {
     return b
 }
 
-fn stage_program(d: *Distribution, dest: *u8, arch: *u8) -> bool {
+fn stage_program(d: *Distribution, dest: *u8, target: i64) -> bool {
     let a = d.mem
+    let arch = arch_name(target)
+    if target == WINDOWS && !windows_component(d.name, length(d.name)) {
+        return problem(null, "invalid Windows program name: ", d.name)
+    }
     let bin = file_at(a, dest, "bin")
     if os_mkdir(bin) != 0 { return problem(null, "cannot create ", bin) }
-    let output = file_at(a, bin, d.name)
+    let output = file_at(a, bin, executable_path(a, d.name, target))
     let script = has_suffix(d.entry, ".jhps")
     let tool = if script { "jihoop-script" } else { "jihoop" }
     // Do not search for compilers in the untrusted checkout's siblings.
-    let override = linux_env(d.env, if script { "JIHOOP_SCRIPT=" } else { "JIHOOP=" })
+    let override = environment.nonempty(d.env, if script { "JIHOOP_SCRIPT=" } else { "JIHOOP=" })
     let compiler = resolve_tool(a, project_directory(a, "."), d.env, if override == null { tool } else { override })
     if compiler == null { return problem(null, "cannot find ", tool) }
     var args = [compiler, "build", "-O3", "--target", arch, file_at(a, d.root, d.entry), "-o", output,
@@ -253,10 +289,10 @@ fn stage_program(d: *Distribution, dest: *u8, arch: *u8) -> bool {
     if d.stdlib != null {
         let path = resource_source(d, d.stdlib)
         if file_kind(a, path) != DIRECTORY { return problem(d.stdlib.site, "missing library ", path) }
-        env = environment_with(a, env, "JIHOOP_LIB", path)
+        env = environment.with_value(a, env, "JIHOOP_LIB", path)
     }
     if !process(a, d.root, env, &args[0], alloc_one(Step, a), false, false) { return false }
-    if !regular_file(a, output) || !executable(output) { return problem(null, "missing executable ", output) }
+    if !regular_file(a, output) || !os_executable_file(output) { return problem(null, "missing executable ", output) }
     let block = alloc(a, 65536)
     var item = d.resources
     while item != null {
@@ -268,9 +304,12 @@ fn stage_program(d: *Distribution, dest: *u8, arch: *u8) -> bool {
                 return problem(item.site, "missing tree or destination inside resource ", item.source)
             }
         }
+        if target == WINDOWS && !windows_resource(item.dest) {
+            return problem(item.site, "invalid Windows resource: ", item.dest)
+        }
         let dst = resource_file(a, dest, item.dest, true)
         if file_kind(a, src) != (if item.tree { DIRECTORY } else { REGULAR_FILE }) ||
-           !copy_tree(a, src, dst, block, resource_depth(item.dest)) {
+           !copy_tree(a, src, dst, block, resource_depth(item.dest), target == WINDOWS) {
             return problem(item.site, "cannot copy resource ", item.source)
         }
         item = item.next
@@ -279,12 +318,15 @@ fn stage_program(d: *Distribution, dest: *u8, arch: *u8) -> bool {
     var i = 0
     while i < d.libraries.len {
         let name = d.libraries.data[i]
-        if file_kind(a, lib) != DIRECTORY || file_kind(a, file_at(a, lib, name)) != 0 {
+        if file_kind(a, lib) != DIRECTORY || file_kind(a, file_at(a, lib, name)) != 0 ||
+           (target == WINDOWS && (!windows_component(name, length(name)) ||
+            file_kind(a, file_at(a, lib, join(a, name, ".path"))) != 0)) {
             return problem(null, "expected a free path in lib/ for ", name)
         }
         i += 1
     }
-    let data = metadata(d, arch)
+    // Preserve the Linux receipt format consumed by existing installers.
+    let data = metadata(d, if linux_target(target) { arch } else { target_info(target).name })
     if !new_file(file_at(a, dest, "package.jbuild"), data.data, data.len) {
         return problem(null, "cannot write package metadata in ", dest)
     }

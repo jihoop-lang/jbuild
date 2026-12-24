@@ -1,5 +1,5 @@
 package "jbuild" {
-    version "0.1.0"
+    version "0.2.0"
     entry "src/main.jhp"
 }
-dep jihoop git "https://github.com/jihoop-lang/jihoop.git" rev "c1849cb804be3283be9355f6eb2ad7d069a7cc48"
+dep jihoop git "https://github.com/jihoop-lang/jihoop.git" rev "c7dd2a30c87af0664d8d7646822f1a311b85ca6d"

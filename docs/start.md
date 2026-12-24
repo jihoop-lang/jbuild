@@ -11,6 +11,8 @@ jbuild --version
 jbuild -C jbuild test --list
 ```
 
+On Apple Silicon macOS and Windows x64, extract the matching [release](https://github.com/jihoop-lang/jbuild/releases) and add its `bin` directory to `PATH`. Install Jihoop as well for native builds.
+
 Inspect `jbuild -C jbuild test --show catalog/single`. With Jihoop Script installed, run `jbuild -C jbuild test catalog/single`. Only the selected case should run. Use `--groups` to see the larger plan.
 
 [Troubleshooting](troubleshooting.md)

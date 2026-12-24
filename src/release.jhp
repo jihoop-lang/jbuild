@@ -1,27 +1,27 @@
-// A release is a pair of redistributable archives. Only a tag workflow
+// A release has one archive per declared native target. Only a tag workflow
 // takes this path. A source install calls stage_program once for its host.
 include "checksum.jhp"
 
 fn github_actions(env: **u8) -> bool {
-    let ci = linux_env(env, "GITHUB_ACTIONS")
+    let ci = environment.nonempty(env, "GITHUB_ACTIONS")
     return ci != null && equal(ci, "true")
 }
 
 fn github_release(env: **u8) -> bool {
-    let tag = linux_env(env, "GITHUB_REF")
-    let sha = linux_env(env, "GITHUB_SHA")
+    let tag = environment.nonempty(env, "GITHUB_REF")
+    let sha = environment.nonempty(env, "GITHUB_SHA")
     return github_actions(env) && tag != null && has_prefix(tag, "refs/tags/v") &&
         sha != null && valid_commit(sha)
 }
 
 fn check_release(d: *Distribution) -> bool {
     let a = d.mem
-    let tag = linux_env(d.env, "GITHUB_REF")
+    let tag = environment.nonempty(d.env, "GITHUB_REF")
     if d.version == null || !valid_ref(d.version) || final_component(d.version) != d.version ||
        !equal(tag, join(a, "refs/tags/v", d.version)) {
         return problem(null, "release tag must match the package version: ", tag)
     }
-    d.revision = linux_env(d.env, "GITHUB_SHA")
+    d.revision = environment.nonempty(d.env, "GITHUB_SHA")
     let expected = alloc_one(Step, a)
     expected.output = alloc_one(Token, a)
     expected.output.text = join(a, d.revision, "\n")
@@ -30,21 +30,33 @@ fn check_release(d: *Distribution) -> bool {
     return process(a, d.root, d.env, &args[0], expected, true, false)
 }
 
-fn archive(d: *Distribution, work: *u8, output: *u8, arch: *u8) -> bool {
+fn archive(d: *Distribution, work: *u8, output: *u8, target: i64) -> bool {
     let a = d.mem
+    let arch = target_info(target).name
     let tree = file_at(a, work, arch)
-    if os_mkdir(tree) != 0 || !stage_program(d, tree, arch) { return false }
+    if os_mkdir(tree) != 0 || !stage_program(d, tree, target) { return false }
     let id = join(a, d.name, join(a, "-", d.revision))
-    let name = join(a, id, join(a, "-", join(a, arch, "-linux.tar.gz")))
+    let name = join(a, id, join(a, "-", join(a, arch, ".tar.gz")))
     let file = file_at(a, output, name)
     var pack = ["tar", "--format=ustar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
                 "--numeric-owner", "--mode=u=rwX,go=rX", "-czf", file, "-C", tree, ".", null]
-    let env = environment_with(a, environment_with(a, d.env, "TAR_OPTIONS", null), "GZIP", null)
+    let env = environment.with_value(a, environment.with_value(a, d.env, "TAR_OPTIONS", null), "GZIP", null)
     if !process(a, d.root, env, &pack[0], alloc_one(Step, a), false, false) { return false }
-    return write_checksum(a, env, output, name)
+    return write_checksum(a, output, name)
 }
 
 fn stage_command(a: *Arena, dir: *u8, env: **u8, publishing: bool, n: i64, args: **u8) -> i64 {
+    if n >= 2 && equal(args[0], "--stage-worker") {
+        let id = args[1]
+        var i = 0
+        while ascii_digit(id[i]) { i += 1 }
+        if i == 0 || i > 20 || id[i] != 0 { return usage(2) }
+        return prepare_stage(a, dir, env, publishing, n - 2, args + 2, id)
+    }
+    prepare_stage(a, dir, env, publishing, n, args, null)
+}
+
+fn prepare_stage(a: *Arena, dir: *u8, env: **u8, publishing: bool, n: i64, args: **u8, owner: *u8) -> i64 {
     let d = alloc_one(Distribution, a)
     d.mem = a
     d.root = dir
@@ -52,7 +64,7 @@ fn stage_command(a: *Arena, dir: *u8, env: **u8, publishing: bool, n: i64, args:
     var dest: *u8 = null
     var entry: *u8 = null
     var name: *u8 = null
-    var target: *u8 = null
+    var target = 0
     if publishing {
         if n != 0 { return usage(2) }
         if !github_release(env) {
@@ -70,13 +82,13 @@ fn stage_command(a: *Arena, dir: *u8, env: **u8, publishing: bool, n: i64, args:
             if equal(opt, "--dest") && dest == null { dest = args[i] }
             else if equal(opt, "--entry") && entry == null { entry = args[i] }
             else if equal(opt, "--name") && name == null { name = args[i] }
-            else if equal(opt, "--target") && target == null {
+            else if equal(opt, "--target") && target == 0 {
                 if !github_actions(env) {
                     problem(null, "stage --target is reserved for GitHub Actions installers", "")
                     return 2
                 }
-                target = args[i]
-                if !equal(target, "x86_64") && !equal(target, "aarch64") { return usage(2) }
+                target = target_id(args[i])
+                if target == 0 || target == WASM32 { return usage(2) }
             }
             else { return usage(2) }
             i += 1
@@ -90,22 +102,42 @@ fn stage_command(a: *Arena, dir: *u8, env: **u8, publishing: bool, n: i64, args:
     }
     let path = file_at(a, dir, dest)
     if file_kind(a, path) != 0 { problem(null, "destination already exists: ", path); return 1 }
-    // Diagnostics from the package frontend can exit. The parent always
-    // removes the private tree and publishes only a complete result.
+    if owner != null {
+        // The worker only writes a fresh result. Only the caller that
+        // created the private directory may publish or remove it.
+        let work = join(a, path, join(a, ".tmp.", owner))
+        let output = file_at(a, work, "result")
+        if file_kind(a, work) != DIRECTORY || os_mkdir(output) != 0 { return 1 }
+        if !publishing {
+            let ok = stage_program(d, output, if target == 0 { HOST_TARGET } else { target })
+            return if ok { 0 } else { 1 }
+        }
+        if !archive(d, work, output, X86_64) || !archive(d, work, output, AARCH64) { return 1 }
+        var i = 0
+        while i < d.targets.len {
+            if !archive(d, work, output, target_id(d.targets.data[i])) { return 1 }
+            i += 1
+        }
+        return 0
+    }
+    // Package diagnostics can exit. Re-execute the data-only entry in a
+    // separate process so every failure leaves the destination untouched.
+    let self = host_path.executable(a)
+    if self == null { problem(null, "cannot locate jbuild", ""); return 1 }
+    var worker = zeroed(Words)
+    add_word(a, &worker, self)
+    add_word(a, &worker, "-C")
+    add_word(a, &worker, dir)
+    add_word(a, &worker, if publishing { "release" } else { "stage" })
+    add_word(a, &worker, "--stage-worker")
+    add_word(a, &worker, int_string(a, os_id()))
+    var i = 0
+    while i < n { add_word(a, &worker, args[i]); i += 1 }
     let work = output_name(a, path)
     if os_mkdir(work) != 0 { problem(null, "cannot stage ", path); return 1 }
-    let output = file_at(a, work, "result")
-    let pid = os_fork()
-    if pid == 0 {
-        if os_mkdir(output) != 0 { exit(1) }
-        if publishing {
-            if !archive(d, work, output, "x86_64") || !archive(d, work, output, "aarch64") { exit(1) }
-        } else if !stage_program(d, output, if target == null { arch_name(HOST_TARGET) } else { target }) { exit(1) }
-        exit(0)
-    }
-    var raw = 0
-    let ok = pid > 0 && wait_for(pid, &raw, 0) && raw == 0 &&
-        syscall(nr.LINUX_NR_RENAMEAT2, -100, output, -100, path, 1) == 0
+    var cmd = host_process.command(worker.data, env)
+    let status = host_process.run(a, &cmd)
+    let ok = status.error == 0 && status.code == 0 && os_rename_new(file_at(a, work, "result"), path) == 0
     discard_stage(a, env, work)
     if !ok { problem(null, "could not stage ", path); return 1 }
     return 0

@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 [ "$#" -le 1 ] || { echo 'usage: ./bootstrap [JIHOOP_SOURCE_DIR]' >&2; exit 2; }
 core=${1:-../jihoop}
 compiler=${JIHOOP:-}
-if [ -z "$compiler" ] && [ -x "$core/bootstrap/stage1" ]; then
+if [ -z "$compiler" ] && [ "$(uname -s)" = Linux ] && [ -x "$core/bootstrap/stage1" ]; then
     core=$(cd "$core" && pwd)
     compiler=$core/out/jihoop
     (

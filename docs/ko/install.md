@@ -10,7 +10,7 @@
 
 ## 실행에 필요한 파일 포함하기
 
-기본 설치 파일은 `bin/이름`과 `package.jbuild`입니다. 실행할 때 필요한 파일은
+기본 설치 파일은 `bin/이름`(Windows에서는 `bin/이름.exe`)과 `package.jbuild`입니다. 실행할 때 필요한 파일은
 `release.jbuild`에 데이터로 선언합니다. 예를 들어 jterm은 컴파일에 쓴 gui와
 같은 커밋의 글꼴을 포함합니다.
 
@@ -36,11 +36,18 @@ tree "@gui/assets" "assets"
 실행됩니다. 태그는 패키지 버전 앞에 `v`를 붙인 이름이어야 하며 체크아웃한
 커밋이 이벤트의 커밋과 같아야 합니다. [릴리스 워크플로](../../.github/workflows/release.yml)는
 [액션](../../action.yml)에 `release: 'true'`를 지정합니다. 테스트용 Script 런타임을
-생략하고 같은 네이티브 진입점을 Linux x86-64와 AArch64용으로 빌드합니다.
-`out/release/이름-커밋-아키텍처-linux.tar.gz`와 각 `.sha256` 파일을 확인한 뒤
-GitHub Releases에 게시합니다. `jbuild test stage/checksum`은 릴리스를 빌드하지
-않고 작은 파일로 `env -C`와 `sha256sum`을 검사합니다. GNU coreutils와
-Ubuntu 26.04의 uutils 명령을 모두 지원합니다. `stage --target`은 GitHub
-Actions에서 설치기를 만들 때만 쓸 수 있습니다.
+생략하고 같은 진입점을 Linux x86-64와 AArch64용으로 빌드합니다.
+jbuild 0.2.0부터 지원하는 대상만 골라 `release.jbuild`에 추가할 수 있습니다.
+
+```text
+target "aarch64-macos"
+target "x86_64-windows"
+```
+
+액션은 `out/release/이름-커밋-대상.tar.gz`마다 설치 정보, 실행 파일 형식과
+`.sha256`을 확인한 뒤 GitHub Releases에 게시합니다. Linux의 대상 이름은
+`x86_64-linux`와 `aarch64-linux`입니다. `jbuild test stage/checksum`은
+작은 파일로 체크섬을 검증합니다. `stage --target`은 GitHub Actions에서
+설치기를 만들 때만 쓸 수 있습니다.
 
 [Apache-2.0](../../LICENSE)

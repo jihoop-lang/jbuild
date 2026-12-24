@@ -6,7 +6,7 @@ inputs:
     required: false
     default: 'true'
   release:
-    description: Build and publish both Linux binaries on a version tag without test tools
+    description: Publish both Linux binaries and any declared macOS and Windows targets on a version tag
     required: false
     default: 'false'
 runs:
@@ -39,7 +39,7 @@ runs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop-script
-        ref: 3521e8489660b4fc792d28153c946be37e7757a9 # Check static ELF images with or without writable data
+        ref: 92e913fdf127216b3a48f1dcbf29789998cd00b7 # Jihoop Script 0.2.0
         path: out/tools/jihoop-script
         persist-credentials: false
     - name: Stage the pinned Script runtime and both standard libraries
@@ -51,7 +51,7 @@ runs:
         env -u JIHOOP jbuild build
         echo "$PWD/out/bin" >> "$GITHUB_PATH"
         echo "JIHOOP_SCRIPT=$PWD/out/bin/jihoop-script" >> "$GITHUB_ENV"
-    - name: Build and check both Linux packages for this tag
+    - name: Build and check every native package for this tag
       if: inputs.release == 'true'
       shell: bash
       run: |
@@ -61,14 +61,32 @@ runs:
         cd out/release
         sha256sum -c ./*.sha256
         name=${GITHUB_REPOSITORY##*/}
-        for arch in x86_64 aarch64; do
-          package="$name-$GITHUB_SHA-$arch-linux.tar.gz"
+        prefix="$name-$GITHUB_SHA-"
+        test -s "${prefix}x86_64-linux.tar.gz"
+        test -s "${prefix}aarch64-linux.tar.gz"
+        for package in *.tar.gz; do
+          target=${package#"$prefix"}
+          target=${target%.tar.gz}
+          test "$package" = "$prefix$target.tar.gz"
           test -s "$package.sha256"
-          tar -tzf "$package" ./package.jbuild "./bin/$name"
-          tar -xOzf "$package" "./bin/$name" > "$RUNNER_TEMP/check-$arch"
-          machine='X86-64'
-          if [ "$arch" = aarch64 ]; then machine='AArch64'; fi
-          LC_ALL=C readelf -h "$RUNNER_TEMP/check-$arch" | grep 'Machine:' | grep -F "$machine"
+          binary="./bin/$name"
+          case "$target" in
+            x86_64-linux) machine='X86-64' ;;
+            aarch64-linux) machine='AArch64' ;;
+            aarch64-macos) machine='Mach-O 64-bit arm64 executable' ;;
+            x86_64-windows) machine='PE32\+ executable.*x86-64'; binary+=.exe ;;
+            *) echo "Unexpected package $package" >&2; exit 1 ;;
+          esac
+          receipt=$(tar -xOzf "$package" ./package.jbuild)
+          grep -Fx "arch \"${target%-linux}\"" <<< "$receipt"
+          grep -Fx "commit \"$GITHUB_SHA\"" <<< "$receipt"
+          image="$RUNNER_TEMP/check-$target"
+          tar -xOzf "$package" "$binary" > "$image"
+          if [[ "$target" == *-linux ]]; then
+            LC_ALL=C readelf -h "$image" | grep 'Machine:' | grep -F "$machine"
+          else
+            LC_ALL=C file -b "$image" | grep -E "$machine"
+          fi
         done
     - name: Publish the verified archives and their SHA-256 files
       if: inputs.release == 'true'

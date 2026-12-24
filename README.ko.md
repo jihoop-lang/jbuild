@@ -22,6 +22,8 @@ jbuild test --all
 
 ## 처음 설치하기
 
+Apple Silicon macOS와 Windows x64에서는 [릴리스](https://github.com/jihoop-lang/jbuild/releases)의 호스트용 압축 파일을 풀고 `bin`을 `PATH`에 추가하세요. 네이티브 빌드에는 Jihoop도 필요합니다.
+
 Linux x86-64 또는 AArch64에서 Git, gzip과 기본 셸 도구를 준비하세요.
 잠금 파일에 기록된 버전을 가져올 수 있게 두 저장소의 전체 이력을 받습니다.
 
@@ -37,8 +39,8 @@ jbuild -C jbuild test --list
 [bootstrap](bootstrap)은 이웃한 Jihoop 저장소의 네이티브 시드를 사용합니다.
 [GitHub 액션](action.yml)은 모듈 시그니처와 네이티브 프로세스, 스레드, 터미널
 공통 API를 지원하는 Jihoop 0.16.1을 사용합니다.
-액션에 고정된 Script 런타임의 `check_linux_image`는 쓰기 가능한
-데이터 세그먼트가 있는 정적 실행 파일과 없는 정적 실행 파일을 모두 검사합니다.
+액션에는 Jihoop Script 0.2.0도 포함됩니다. `@std/testing.jhps`의
+`check_image`로 Linux, macOS, Windows, WASI 실행 파일을 검사할 수 있습니다.
 패키지 API의 커밋은 `jihoop.lock`에 따로 고정합니다.
 설치한 컴파일러를 선택하려면 `JIHOOP`에 절대 경로를 지정하세요.
 첫 빌드는 가능한 경우 [jihoop.lock](jihoop.lock)의 커밋을 로컬 이력에서 가져옵니다.
@@ -217,11 +219,17 @@ target report "로컬 보고서를 생성한다" {
 `args`에 `--` 뒤의 인자가 들어갑니다. 컴파일러는 `JIHOOP`과 `JIHOOP_SCRIPT`,
 이웃 저장소의 빌드 결과, `PATH` 순으로 찾습니다. 하위 매니페스트에서 고정한
 Jihoop이 필요하면 `toolchain "compiler"`처럼 선언합니다. 잠금 파일에서 `${core}`를
-찾고 `JIHOOP`을 따로 지정하지 않았으면 그 시드로 `${jihoop}`을 빌드합니다.
+찾습니다. `JIHOOP`을 따로 지정하지 않으면 Linux에서는 시드로, macOS와
+Windows에서는 설치된 컴파일러로 `${jihoop}`을 빌드합니다.
 
 경로, 인자와 환경 변수 값에 `${root}`, `${bin}`, `${tmp}`(개별 검사),
 `${work}`(프로젝트 실행), `${variant}`, `${source}`, `${jihoop}`,
 `${script}`, `${self}`, `${arch}`와 `${path}`를 쓸 수 있습니다.
+`${target}`은 호스트의 전체 대상 이름(`aarch64-macos` 등),
+`${arch}`는 소스 파일 접미사(`x86_64`, `aarch64`, `macos`, `windows`)입니다.
+`${exe}`와 `${pathsep}`는 Windows에서 각각 `.exe`와 `;`, 다른 호스트에서는
+빈 문자열과 `:`입니다. `${bin}`은 이미 실행 파일 확장자를 포함합니다.
+
 `$$`는 달러 기호 하나입니다. 파일 내용, 표준 입력, 기대 결과와 Script 본문은
 원문 그대로 사용합니다. 도우미는 `JBUILD`, `JBUILD_ROOT`, `JBUILD_TMP`를
 읽을 수 있습니다. 실행을 마치면 임시 파일을 정리합니다. 계획에 로컬 명령을
@@ -237,7 +245,7 @@ Jihoop이 필요하면 `toolchain "compiler"`처럼 선언합니다. 잠금 파�
 같은 별도 매니페스트에 둡니다. 컴파일러는 프로그램의 잠금 파일에 따라
 의존성을 가져옵니다. 캐시만 쓰려면 `--offline`을 붙이세요.
 
-기본 설치 파일은 `bin/이름`과 `package.jbuild`입니다. 실행할 때 필요한 파일은
+기본 설치 파일은 `bin/이름`(Windows에서는 `bin/이름.exe`)과 `package.jbuild`입니다. 실행할 때 필요한 파일은
 `release.jbuild`에 데이터로 선언합니다. 예를 들어 jterm은 컴파일에 쓴 gui와
 같은 커밋의 글꼴을 포함합니다.
 
@@ -261,11 +269,18 @@ tree "@gui/assets" "assets"
 실행됩니다. 태그는 패키지 버전 앞에 `v`를 붙인 이름이어야 하며 체크아웃한
 커밋이 이벤트의 커밋과 같아야 합니다. [릴리스 워크플로](.github/workflows/release.yml)는
 [액션](action.yml)에 `release: 'true'`를 지정합니다. 테스트용 Script 런타임을
-생략하고 같은 네이티브 진입점을 Linux x86-64와 AArch64용으로 빌드합니다.
-`out/release/이름-커밋-아키텍처-linux.tar.gz`와 각 `.sha256` 파일을 확인한 뒤
-GitHub Releases에 게시합니다. `jbuild test stage/checksum`은 릴리스를 빌드하지
-않고 작은 파일로 `env -C`와 `sha256sum`을 검사합니다. GNU coreutils와
-Ubuntu 26.04의 uutils 명령을 모두 지원합니다. `stage --target`은 GitHub
-Actions에서 설치기를 만들 때만 쓸 수 있습니다.
+생략하고 같은 진입점을 Linux x86-64와 AArch64용으로 빌드합니다.
+jbuild 0.2.0부터 지원하는 대상만 골라 `release.jbuild`에 추가할 수 있습니다.
+
+```text
+target "aarch64-macos"
+target "x86_64-windows"
+```
+
+액션은 `out/release/이름-커밋-대상.tar.gz`마다 설치 정보, 실행 파일 형식과
+`.sha256`을 확인한 뒤 GitHub Releases에 게시합니다. Linux의 대상 이름은
+`x86_64-linux`와 `aarch64-linux`입니다. `jbuild test stage/checksum`은
+작은 파일로 체크섬을 검증합니다. `stage --target`은 GitHub Actions에서
+설치기를 만들 때만 쓸 수 있습니다.
 
 [Apache-2.0](LICENSE)

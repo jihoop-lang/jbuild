@@ -1,13 +1,13 @@
-import libjihoop.platform *
-import std.arena *
-import std.bytes *
-import std.io *
+import "@jihoop/lib/libjihoop/platform.jhp" *
+import "@jihoop/lib/std/arena.jhp" *
+import "@jihoop/lib/std/bytes.jhp" *
+import "@jihoop/lib/std/io.jhp" *
 include "@jihoop/compiler/pkg/api.jhp"
 include "../src/checksum.jhp"
 
 fn main(argc: i64, argv: **u8) -> i64 {
     let a = arena()
-    let ok = write_checksum(a, argv + argc + 1, "package files", "sample")
+    let ok = write_checksum(a, "package files", "sample")
     release(a)
     return if ok { 0 } else { 1 }
 }

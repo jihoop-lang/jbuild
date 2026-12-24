@@ -1,0 +1,13 @@
+// The bundled seeds run on Linux. On other native hosts build the same
+// checkout with the installed compiler and stage its matching resources.
+fn build_compiler(j: *Session, core: *u8, root: *u8) -> *u8 {
+    let a = j.mem
+    let d = alloc_one(Distribution, a)
+    d.mem = a
+    d.root = core
+    d.env = j.env
+    d.offline = true
+    select_entry(d, null, null)
+    if os_mkdir(root) != 0 || !stage_program(d, root, HOST_TARGET) { return null }
+    file_at(a, file_at(a, root, "bin"), executable_path(a, d.name, HOST_TARGET))
+}

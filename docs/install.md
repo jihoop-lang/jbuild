@@ -10,8 +10,9 @@ using its lock. Add `--offline` to require cached dependencies.
 
 ## Bundle runtime files
 
-The default installation contains `bin/NAME` and `package.jbuild`. For
-runtime files, add a data-only `release.jbuild`. For example, jterm ships
+The default installation contains `bin/NAME` (`bin/NAME.exe` on Windows)
+and `package.jbuild`.
+For runtime files, add a data-only `release.jbuild`. For example, jterm ships
 the fonts from the same gui revision it compiles against.
 
 ```text
@@ -37,12 +38,19 @@ Only a version tag in GitHub Actions can run `jbuild release` (also
 version and the checkout must match the event commit. The
 [release workflow](../.github/workflows/release.yml) uses the
 [action](../action.yml) with `release: 'true'`. It skips the Script test
-runtime, stages the same native entry for Linux x86-64 and AArch64, checks
-the packages and publishes them to GitHub Releases. Each
-`out/release/NAME-COMMIT-ARCH-linux.tar.gz` has a matching `.sha256` file.
-Run `jbuild test stage/checksum` to check `env -C` and `sha256sum` on a
-small fixture without building a release. The check works with GNU
-coreutils and the uutils commands in Ubuntu 26.04.
+runtime and builds the same entry for Linux x86-64 and AArch64.
+With jbuild 0.2.0, add either or both of the following lines to
+`release.jbuild` for the additional hosts your project supports.
+
+```text
+target "aarch64-macos"
+target "x86_64-windows"
+```
+
+The action checks the receipt, executable format and `.sha256` for every
+`out/release/NAME-COMMIT-TARGET.tar.gz` before publishing to GitHub Releases.
+The Linux targets are `x86_64-linux` and `aarch64-linux`. Run
+`jbuild test stage/checksum` to verify the checksum on a small fixture.
 `stage --target` is reserved for installers built in GitHub Actions.
 
 [Apache-2.0](../LICENSE)

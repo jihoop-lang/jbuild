@@ -1,0 +1,93 @@
+// Uses only jbuild and the compilers on PATH. All files are local fixtures.
+group hosts "Native host execution, release targets and installation layout" {
+    before {
+        env "JIHOOP" "${jihoop}"
+        env "JIHOOP_SCRIPT" "${script}"
+        cwd "${tmp}"
+        write "jihoop.jihoop" `package "echo" { version "1.2.3" entry "한 글.jhp" }`
+        write "한 글.jhp" `import std.io
+fn main(argc: i64, argv: **u8) -> i64 {
+    if argc != 3 { return 2 }
+    io.print(argv[1])
+    io.put(2, argv[2])
+    23
+}
+`
+    }
+
+    test variables "Use the host extension, target, source suffix and PATH delimiter without splitting argv" {
+        write "build.jbuild" `
+            program "out/custom"
+            build {
+                exec "${jihoop}" "build" "한 글.jhp" "-o" "${bin}"
+            }
+            group local "Native host" {
+                test nul "A test ID is independent of filesystem rules" {
+                    run "한 글" "" stdout "한 글" stderr "" status 23
+                    exec "${root}/out/custom${exe}" "α" "β" stdout "α" stderr "β" status 23
+                }
+            }
+            `
+        exec "${self}" "test" "--show" "local/nul" contains "A test ID"
+        exec "${self}" "test" "local/nul" contains "1 passed, 0 failed"
+        script `
+            let target, suffix, ext, sep = args
+            assert(target == host_target())
+            assert(suffix == {"x86_64-linux": "x86_64", "aarch64-linux": "aarch64",
+                              "x86_64-windows": "windows", "aarch64-macos": "macos"}[target])
+            let win = suffix == "windows"
+            assert(ext == (if win { ".exe" } else { "" }))
+            assert(sep == (if win { ";" } else { ":" }))
+        ` "${target}" "${arch}" "${exe}" "${pathsep}"
+    }
+    test local "Stage natively under a Unicode path, execute the installed program and preserve an existing destination" {
+        write "release.jbuild" `target "aarch64-macos"
+target "x86_64-windows"
+copy "한 글.jhp" "share/file.jhp"`
+        exec "${self}" "stage" "--offline" "--dest" "한 글"
+        exec "./한 글/bin/echo${exe}" "ok" "err" status 23 stdout "ok" stderr "err"
+        exec "${self}" "stage" "--dest" "한 글" status 1 diagnostic "already exists"
+        script `
+            assert(read_bytes("한 글/share/file.jhp") == read_bytes("한 글.jhp"))
+            let arch = if host_target().ends_with("-linux") { args[0] } else { host_target() }
+            assert(read_text("한 글/package.jbuild").ends_with('arch "' + arch + '"\n'))
+        ` "${arch}"
+    }
+    test outputs "Name standalone Windows and WASI outputs for either target spelling" {
+        exec "${self}" "build" "--target" "x86_64-windows" "한 글.jhp"
+        exec "${self}" "build" "--target" "wasm32-wasi" "한 글.jhp"
+        exec "${self}" "build" "--target" "aarch64-macos" "한 글.jhp"
+        script `
+            import "@std/testing.jhps" { check_image }
+            check_image(read_bytes("out/한 글.exe"), "windows")
+            check_image(read_bytes("out/한 글.wasm"), "wasm32")
+            check_image(read_bytes("out/한 글"), "macos")
+        `
+    }
+    test installers "Check the cross-staged executable and qualified package metadata for each desktop host" {
+        env "GITHUB_ACTIONS" "true"
+        write "release.jbuild" `target "macos" target "windows"`
+        exec "${self}" "stage" "--offline" "--target" "aarch64-macos" "--dest" "mac"
+        exec "${self}" "stage" "--offline" "--target" "windows" "--dest" "win"
+        script `
+            import "@std/testing.jhps" { check_image }
+            check_image(read_bytes("mac/bin/echo"), "aarch64-macos")
+            check_image(read_bytes("win/bin/echo.exe"), "x86_64-windows")
+            assert(read_text("mac/package.jbuild").ends_with('arch "aarch64-macos"\n'))
+            assert(read_text("win/package.jbuild").ends_with('arch "x86_64-windows"\n'))
+        `
+    }
+    test duplicate "Reject duplicate release targets even when their spellings differ" {
+        write "release.jbuild" `target "macos" target "aarch64-macos"`
+        exec "${self}" "stage" "--dest" "bad" status 1 diagnostic "duplicate release target"
+    }
+    test invalid "Reject WASI as an installable host" {
+        write "release.jbuild" `target "wasm32-wasi"`
+        exec "${self}" "stage" "--dest" "bad" status 1 diagnostic "macOS or Windows"
+    }
+    test rollback "Discard the private tree on a failed resource copy" {
+        write "release.jbuild" `copy "missing" "share/asset"`
+        exec "${self}" "stage" "--dest" "missing output" status 1 diagnostic "cannot copy resource"
+        script `assert(filter(listdir("."), fn(path) { path.starts_with("missing output") }) == [])`
+    }
+}

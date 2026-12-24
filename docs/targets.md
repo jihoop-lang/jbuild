@@ -24,14 +24,20 @@ target report "Run the local report generator" {
 arguments after `--`. The compiler lookup checks `JIHOOP` and
 `JIHOOP_SCRIPT`, then nearby sibling builds and `PATH`. A project that
 requires the exact Jihoop revision in a nested manifest can declare
-`toolchain "compiler"`. The lock supplies `${core}` and its seed supplies
-`${jihoop}` unless explicitly overridden.
+`toolchain "compiler"`. The lock supplies `${core}`. Unless you set `JIHOOP`,
+jbuild builds `${jihoop}` with the seed on Linux or the installed compiler
+on macOS and Windows.
 
 ## Variables and paths
 
 In paths, arguments and environment values, use `${root}`, `${bin}`,
 `${tmp}` (one case), `${work}` (one project invocation), `${variant}`,
 `${source}`, `${jihoop}`, `${script}`, `${self}`, `${arch}` and `${path}`.
+`${target}` is the full host name (for example `aarch64-macos`).
+`${arch}` is the source suffix (`x86_64`, `aarch64`, `macos` or `windows`).
+`${exe}` and `${pathsep}` expand to `.exe` and `;` on Windows, and to the
+empty string and `:` elsewhere. `${bin}` already includes any extension.
+
 `$$` means a literal dollar. File contents, stdin, expected streams and
 Script bodies are literal. Helpers can read `JBUILD`, `JBUILD_ROOT` and
 `JBUILD_TMP`. Temporary files are removed after the run. Tests can run

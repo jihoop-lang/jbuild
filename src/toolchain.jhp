@@ -1,0 +1,15 @@
+import "@jihoop/lib/libjihoop/numbers.jhp" as nr
+
+fn build_compiler(j: *Session, core: *u8, root: *u8) -> *u8 {
+    let a = j.mem
+    let bin = file_at(a, root, "bin")
+    if os_mkdir(root) != 0 || os_mkdir(bin) != 0 ||
+       syscall(nr.LINUX_NR_SYMLINKAT, file_at(a, core, "lib"), -100, file_at(a, root, "lib")) != 0 ||
+       syscall(nr.LINUX_NR_SYMLINKAT, file_at(a, core, "docs"), -100, file_at(a, root, "docs")) != 0 {
+        return null
+    }
+    let argv = alloc_array(*u8, a, 4)
+    argv[0] = "./bootstrap/stage1"; argv[1] = arch_name(HOST_TARGET); argv[2] = bin
+    if !process(a, core, j.env, argv, alloc_one(Step, a), j.testing, j.verbose) { return null }
+    file_at(a, bin, "stage1")
+}

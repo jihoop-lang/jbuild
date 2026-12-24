@@ -112,7 +112,9 @@ fn identifier(r: *Reader) -> *u8 {
     if r.tok.kind != TK_NAME { error(r.tok, "expected an identifier") }
     while s.pos < s.len && name_char(at(s)) { s.pos += 1 }
     let name = substring(r.mem, s.data + r.start, s.pos - r.start)
-    if !package_name(name) { error(r.tok, "invalid identifier") }
+    // The scanner has already checked the leading token and each name
+    // character. An ID such as "nul" is never a filesystem component.
+    if length(name) > 128 { error(r.tok, "invalid identifier") }
     read_next(r)
     return name
 }
@@ -463,6 +465,7 @@ fn in_scope(p: *Plan, g: *Group, name: *u8) -> bool {
     if equal(name, "bin") { return p.program != null }
     if equal(name, "core") { return p.toolchain != null }
     return equal(name, "root") || equal(name, "work") || equal(name, "self") ||
+        equal(name, "target") || equal(name, "exe") || equal(name, "pathsep") ||
         equal(name, "arch") || equal(name, "path") || equal(name, "script") || equal(name, "jihoop")
 }
 
@@ -543,7 +546,12 @@ fn load_plan(a: *Arena, base: *u8, dir: *u8, prefix: *u8, testing: bool) -> *Pla
             p.targets = t
         }
     }
-    if p.program != null { p.program = file_at(a, dir, p.program) }
+    if p.program != null {
+        if HOST_TARGET == WINDOWS && !has_suffix(p.program, ".exe") {
+            p.program = executable_path(a, p.program, HOST_TARGET)
+        }
+        p.program = file_at(a, dir, p.program)
+    }
     var t = p.targets
     while t != null {
         validate(p, t.body)

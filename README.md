@@ -22,6 +22,8 @@ fetches dependencies or creates output directories.
 
 ## Get the first binary
 
+On Apple Silicon macOS and Windows x64, extract the matching [release](https://github.com/jihoop-lang/jbuild/releases) and add its `bin` directory to `PATH`. Install Jihoop as well for native builds.
+
 Start with two sibling checkouts on Linux x86-64 or AArch64 with Git, gzip
 and common shell utilities. Keep the Git history for the locked sources.
 
@@ -37,8 +39,8 @@ jbuild -C jbuild test --list
 [bootstrap](bootstrap) uses the native seed in the sibling Jihoop checkout.
 The [GitHub Action](action.yml) pins Jihoop 0.16.1 with module signatures
 and the shared native process, thread and terminal APIs.
-Its pinned Script runtime includes `check_linux_image`
-for static executables with or without a writable data segment.
+It also provides Jihoop Script 0.2.0. Use `check_image` from
+`@std/testing.jhps` to check Linux, macOS, Windows and WASI binaries.
 The package API has its own pin in `jihoop.lock`.
 To select an installed compiler, set `JIHOOP` to its absolute path.
 The first build fetches the source pinned in [jihoop.lock](jihoop.lock)
@@ -221,12 +223,18 @@ target report "Run the local report generator" {
 arguments after `--`. The compiler lookup checks `JIHOOP` and
 `JIHOOP_SCRIPT`, then nearby sibling builds and `PATH`. A project that
 requires the exact Jihoop revision in a nested manifest can declare
-`toolchain "compiler"`. The lock supplies `${core}` and its seed supplies
-`${jihoop}` unless explicitly overridden.
+`toolchain "compiler"`. The lock supplies `${core}`. Unless you set `JIHOOP`,
+jbuild builds `${jihoop}` with the seed on Linux or the installed compiler
+on macOS and Windows.
 
 In paths, arguments and environment values, use `${root}`, `${bin}`,
 `${tmp}` (one case), `${work}` (one project invocation), `${variant}`,
 `${source}`, `${jihoop}`, `${script}`, `${self}`, `${arch}` and `${path}`.
+`${target}` is the full host name (for example `aarch64-macos`).
+`${arch}` is the source suffix (`x86_64`, `aarch64`, `macos` or `windows`).
+`${exe}` and `${pathsep}` expand to `.exe` and `;` on Windows, and to the
+empty string and `:` elsewhere. `${bin}` already includes any extension.
+
 `$$` means a literal dollar. File contents, stdin, expected streams and
 Script bodies are literal. Helpers can read `JBUILD`, `JBUILD_ROOT` and
 `JBUILD_TMP`. Temporary files are removed after the run. Tests can run
@@ -242,8 +250,9 @@ manifests. Keep development dependencies in a separate manifest such as
 `testing/jihoop.jihoop`. The compiler resolves the program's own dependencies
 using its lock. Add `--offline` to require cached dependencies.
 
-The default installation contains `bin/NAME` and `package.jbuild`. For
-runtime files, add a data-only `release.jbuild`. For example, jterm ships
+The default installation contains `bin/NAME` (`bin/NAME.exe` on Windows)
+and `package.jbuild`.
+For runtime files, add a data-only `release.jbuild`. For example, jterm ships
 the fonts from the same gui revision it compiles against.
 
 ```text
@@ -267,12 +276,19 @@ Only a version tag in GitHub Actions can run `jbuild release` (also
 version and the checkout must match the event commit. The
 [release workflow](.github/workflows/release.yml) uses the
 [action](action.yml) with `release: 'true'`. It skips the Script test
-runtime, stages the same native entry for Linux x86-64 and AArch64, checks
-the packages and publishes them to GitHub Releases. Each
-`out/release/NAME-COMMIT-ARCH-linux.tar.gz` has a matching `.sha256` file.
-Run `jbuild test stage/checksum` to check `env -C` and `sha256sum` on a
-small fixture without building a release. The check works with GNU
-coreutils and the uutils commands in Ubuntu 26.04.
+runtime and builds the same entry for Linux x86-64 and AArch64.
+With jbuild 0.2.0, add either or both of the following lines to
+`release.jbuild` for the additional hosts your project supports.
+
+```text
+target "aarch64-macos"
+target "x86_64-windows"
+```
+
+The action checks the receipt, executable format and `.sha256` for every
+`out/release/NAME-COMMIT-TARGET.tar.gz` before publishing to GitHub Releases.
+The Linux targets are `x86_64-linux` and `aarch64-linux`. Run
+`jbuild test stage/checksum` to verify the checksum on a small fixture.
 `stage --target` is reserved for installers built in GitHub Actions.
 
 [Apache-2.0](LICENSE)

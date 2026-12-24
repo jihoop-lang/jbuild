@@ -1,8 +1,15 @@
-// The digest must name the downloadable file, without the CI working path.
-fn write_checksum(a: *Arena, env: **u8, dir: *u8, name: *u8) -> bool {
-    let fd = os_create_private(join(a, file_at(a, dir, name), ".sha256"))
-    if fd < 0 { return false }
-    var args = ["env", "-C", dir, "sha256sum", "--", name, null]
-    let ok = linux_run(a, "/usr/bin:/bin", env, &args[0], fd, "release needs env and sha256sum")
-    return os_close(fd) == 0 && ok
+import "@jihoop/lib/std/sha256.jhp" as sha256
+import "@jihoop/lib/std/file.jhp" as files
+
+// Checksum files are relative to the download directory.
+fn write_checksum(a: *Arena, dir: *u8, name: *u8) -> bool {
+    let path = file_at(a, dir, name)
+    let work = arena()
+    let data = files.read(work, path, 0x1fffffff)
+    var hash = zeroed([65]u8)
+    let ok = data != null && sha256.hex(&hash, data.data, data.len)
+    release(work)
+    if !ok { return false }
+    let line = join(a, &hash[0], join(a, "  ", join(a, name, "\n")))
+    new_file(join(a, path, ".sha256"), line, length(line))
 }

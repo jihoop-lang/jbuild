@@ -1,5 +1,5 @@
 fn usage(fd: i64) -> i64 {
-    put(fd, `jbuild 0.1.0  ·  Jihoop and Jihoop Script
+    put(fd, `jbuild 0.2.0  ·  Jihoop and Jihoop Script
 
   jbuild [-C DIR] build [TARGET | FILE] [-O0 | -O3] [--offline] [--target ARCH] [-o FILE]
   jbuild [-C DIR] run [TARGET | FILE] [-O0 | -O3] [--offline] [-- ARG ...]
@@ -13,7 +13,7 @@ fn usage(fd: i64) -> i64 {
 
 Read jihoop.jihoop for the entry, build.jbuild for targets and tests.
 build and run use the development profile. stage prepares one host installation.
-release (build --release) builds Linux archives on GitHub Actions version tags only.
+release (build --release) builds native archives on GitHub Actions version tags only.
 stage --target is for CI installers. Local staging always uses the host.
 Use build --list for custom targets. Pass their arguments after --.
 test runs the default groups. --all also runs optional groups.
@@ -67,29 +67,17 @@ fn compile_file(j: *Session, dir: *u8, run: bool, source: *u8, flags: *Words, ou
             let stem = substring(a, name, length(name) - if has_suffix(name, ".jhps") { 5 } else { 4 })
             if !plain_text(stem) || equal(stem, ".") || equal(stem, "..") { return usage(2) }
             make_dir(a, file_at(a, dir, "out"))
-            var file = file_at(a, "out", stem)
+            var target = HOST_TARGET
             i = 0
-            while i < flags.len {
-                if equal(flags.data[i], "wasm32") { file = join(a, file, ".wasm") }
+            while i + 1 < flags.len {
+                if equal(flags.data[i], "--target") { target = target_id(flags.data[i + 1]) }
                 i += 1
             }
-            add_word(a, &cmd, file)
+            if target == 0 { return usage(2) }
+            add_word(a, &cmd, executable_path(a, file_at(a, "out", stem), target))
         }
     }
-    let path = resolve_tool(a, dir, j.env, tool)
-    if path == null { problem(null, "cannot find ", tool); return 127 }
-    if j.work == null { launch(path, dir, cmd.data, j.env); return 126 }
-    // A pinned compiler may live in this invocation's staging directory.
-    // Keep stdin, stdout and the exit status intact while we wait for it.
-    let pid = os_fork()
-    if pid == 0 { launch(path, dir, cmd.data, j.env); exit(126) }
-    var raw = 0
-    if pid < 0 || !wait_for(pid, &raw, 0) {
-        problem(null, "cannot wait for ", tool)
-        return 1
-    }
-    if (raw & 127) != 0 { return 128 + (raw & 127) }
-    return (raw >> 8) & 255
+    launch(a, dir, cmd.data, j.env)
 }
 
 fn build_command(j: *Session, dir: *u8, run: bool, n: i64, args: **u8) -> i64 {
@@ -141,9 +129,8 @@ fn build_command(j: *Session, dir: *u8, run: bool, n: i64, args: **u8) -> i64 {
     var argv = zeroed(Words)
     add_word(a, &argv, p.program)
     while i < n { add_word(a, &argv, args[i]); i += 1 }
-    let env = environment_with(a, j.env, "JIHOOP_SCRIPT", j.script)
-    launch(p.program, dir, argv.data, env)
-    return 126
+    let env = environment.with_value(a, j.env, "JIHOOP_SCRIPT", j.script)
+    launch(a, dir, argv.data, env)
 }
 
 fn command(a: *Arena, n: i64, args: **u8, env: **u8) -> i64 {
@@ -153,7 +140,7 @@ fn command(a: *Arena, n: i64, args: **u8, env: **u8) -> i64 {
     if i >= n { return usage(2) }
     let action = args[i]
     i += 1
-    if equal(action, "--version") { println("jbuild 0.1.0"); return 0 }
+    if equal(action, "--version") { println("jbuild 0.2.0"); return 0 }
     if equal(action, "--help") || equal(action, "-h") || equal(action, "help") ||
        (i < n && equal(args[i], "--help")) { return usage(1) }
     let staging = equal(action, "stage") || equal(action, "release")

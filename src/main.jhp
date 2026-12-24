@@ -1,9 +1,8 @@
 // Use exactly the manifest, strings and source diagnostics used by Jihoop.
-import libjihoop.platform *
-import libjihoop.numbers as nr
-import std.arena *
-import std.bytes *
-import std.io *
+import "@jihoop/lib/libjihoop/platform.jhp" *
+import "@jihoop/lib/std/arena.jhp" *
+import "@jihoop/lib/std/bytes.jhp" *
+import "@jihoop/lib/std/io.jhp" *
 import "@jihoop/lib/std/utf8.jhp" as utf8
 include "@jihoop/compiler/pkg/api.jhp"
 include "plan.jhp"
