@@ -21,7 +21,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop
-        ref: b6fe6cd07626e579a24c594bb8b8083e6f2d340d # Jihoop 0.16.0
+        ref: c7dd2a30c87af0664d8d7646822f1a311b85ca6d # Jihoop 0.16.1
         # The compiler, jbuild API and Script runtime have independent locks.
         fetch-depth: 0
         path: out/tools/jihoop
