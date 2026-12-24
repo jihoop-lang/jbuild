@@ -35,8 +35,9 @@ jbuild -C jbuild test --list
 ```
 
 [bootstrap](bootstrap) uses the native seed in the sibling Jihoop checkout.
-The [GitHub Action](action.yml) pins a Jihoop 0.14 compiler with
-`std.socket_stream`. Its pinned Script runtime includes `check_linux_image`
+The [GitHub Action](action.yml) pins Jihoop 0.16.0 with module signatures
+and the shared native process, thread and terminal APIs.
+Its pinned Script runtime includes `check_linux_image`
 for static executables with or without a writable data segment.
 The package API has its own pin in `jihoop.lock`.
 To select an installed compiler, set `JIHOOP` to its absolute path.

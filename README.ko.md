@@ -35,8 +35,9 @@ jbuild -C jbuild test --list
 ```
 
 [bootstrap](bootstrap)은 이웃한 Jihoop 저장소의 네이티브 시드를 사용합니다.
-[GitHub 액션](action.yml)은 `std.socket_stream`을 포함한 Jihoop 0.14 컴파일러를
-사용합니다. 액션에 고정된 Script 런타임의 `check_linux_image`는 쓰기 가능한
+[GitHub 액션](action.yml)은 모듈 시그니처와 네이티브 프로세스, 스레드, 터미널
+공통 API를 지원하는 Jihoop 0.16.0을 사용합니다.
+액션에 고정된 Script 런타임의 `check_linux_image`는 쓰기 가능한
 데이터 세그먼트가 있는 정적 실행 파일과 없는 정적 실행 파일을 모두 검사합니다.
 패키지 API의 커밋은 `jihoop.lock`에 따로 고정합니다.
 설치한 컴파일러를 선택하려면 `JIHOOP`에 절대 경로를 지정하세요.
