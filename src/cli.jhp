@@ -61,8 +61,22 @@ fn compile_file(j: *Session, dir: *u8, action: *u8, source: *u8, flags: *Words, 
             k += 1
         }
     }
+    var index = 0
+    while index < flags.len {
+        if equal(flags.data[index], "--offline") { j.offline = true }
+        index += 1
+    }
     let tool = compiler_for(j, entry)
     if tool == null { return usage(2) }
+    // A caller can override the executable with JIHOOP. For an explicit
+    // toolchain the standard library still belongs to its locked source.
+    // Otherwise imports of std and @jihoop/lib may see different types.
+    var env = j.env
+    if has_suffix(entry, ".jhp") && j.plan.toolchain != null && environment.nonempty(env, "JIHOOP_LIB=") == null {
+        let core = core_source(j)
+        if core == null { return 1 }
+        env = environment.with_value(a, env, "JIHOOP_LIB", file_at(a, core, "lib"))
+    }
     var cmd = zeroed(Words)
     add_word(a, &cmd, tool)
     add_word(a, &cmd, action)
@@ -91,7 +105,7 @@ fn compile_file(j: *Session, dir: *u8, action: *u8, source: *u8, flags: *Words, 
             add_word(a, &cmd, executable_path(a, file_at(a, "out", stem), target))
         }
     }
-    launch(a, dir, cmd.data, j.env)
+    launch(a, dir, cmd.data, env)
 }
 
 fn build_command(j: *Session, dir: *u8, action: *u8, n: i64, args: **u8) -> i64 {

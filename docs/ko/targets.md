@@ -32,7 +32,10 @@ target report "로컬 보고서를 생성한다" {
 이웃 저장소의 빌드 결과, `PATH` 순으로 찾습니다. 하위 매니페스트에서 고정한
 Jihoop이 필요하면 `toolchain "compiler"`처럼 선언합니다. 잠금 파일에서 `${core}`를
 찾습니다. `JIHOOP`을 따로 지정하지 않으면 Linux에서는 시드로, macOS와
-Windows에서는 설치된 컴파일러로 `${jihoop}`을 빌드합니다.
+Windows에서는 설치된 컴파일러로 `${jihoop}`을 빌드합니다. 컴파일러를
+지정해도 직접 실행하는 네이티브 `check`, `build`, `run`은 `${core}/lib`를
+사용합니다. `JIHOOP_LIB`로 바꿀 수 있습니다. `--offline`은 도구 모음의
+의존성을 찾을 때도 적용됩니다.
 
 ## 변수와 경로
 

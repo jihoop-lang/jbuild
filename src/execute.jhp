@@ -12,6 +12,7 @@ struct Session {
     serial: i64
     verbose: bool
     testing: bool
+    offline: bool
 }
 
 struct Context {
@@ -132,6 +133,7 @@ fn core_source(j: *Session) -> *u8 {
     let pr = alloc_one(Project, a)
     pr.mem = a
     pr.env = j.env
+    pr.offline = j.offline
     pr.root = parse_manifest(a, dir, src)
     pr.manifest = src
     j.core = locked_directory(pr, "jihoop", null)

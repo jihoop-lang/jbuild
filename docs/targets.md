@@ -33,7 +33,9 @@ arguments after `--`. The compiler lookup checks `JIHOOP` and
 requires the exact Jihoop revision in a nested manifest can declare
 `toolchain "compiler"`. The lock supplies `${core}`. Unless you set `JIHOOP`,
 jbuild builds `${jihoop}` with the seed on Linux or the installed compiler
-on macOS and Windows.
+on macOS and Windows. A direct native `check`, `build` or `run` uses
+`${core}/lib` even with a compiler override, unless you set `JIHOOP_LIB`.
+`--offline` also applies to the toolchain dependency.
 
 ## Variables and paths
 

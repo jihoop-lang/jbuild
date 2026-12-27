@@ -34,6 +34,31 @@ println(double(21))`
         exec "${self}" "check" "--ko" status 2 diagnostic "requires a .jhp entry"
         exec "test" "!" "-e" "out"
     }
+    test check-pinned "Check against the declared toolchain library even with an installed compiler" {
+        unset "JIHOOP_LIB"
+        exec "mkdir" "-p" "compiler" "core/lib/std"
+        write "compiler/jihoop.jihoop" `package "pinned" { entry "demo.jhp" }
+dep jihoop path "../core"`
+        write "core/jihoop.jihoop" `package "jihoop" { entry "main.jhp" }`
+        write "core/lib/std/pinned.jhp" `pub struct Point { n: i64 }`
+        write "build.jbuild" `toolchain "compiler"
+build { exec "false" }`
+        write "compiler/demo.jhp" `import std.pinned { Point }
+import "@jihoop/lib/std/pinned.jhp" as original
+pub fn same(p: Point) -> original.Point { p }`
+        exec "${self}" "check" "--lib" "--offline" "compiler/demo.jhp" stdout "" stderr ""
+        exec "test" "!" "-e" "out"
+    }
+    test toolchain-offline "Keep toolchain resolution offline before launching the compiler" {
+        unset "JIHOOP_LIB"
+        write "build.jbuild" `toolchain "."`
+        write "jihoop.jihoop" `package "pinned" { entry "demo.jhp" }
+dep jihoop git "https://example.invalid/jihoop.git" rev "0123456789012345678901234567890123456789"`
+        write "demo.jhp" `println(42)`
+        exec "${self}" "check" "--offline" status 1 diagnostic "dependency unavailable offline"
+        exec "${self}" "build" "--offline" status 1 diagnostic "dependency unavailable offline"
+        exec "test" "!" "-e" "out"
+    }
     test check-args "Reject build names, outputs, command arguments and absent entries" {
         write "build.jbuild" `build { exec "false" }`
         exec "${self}" "check" status 2 diagnostic "no entry"
