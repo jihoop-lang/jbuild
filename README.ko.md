@@ -38,8 +38,8 @@ jbuild -C jbuild test --list
 
 [bootstrap](bootstrap)은 이웃한 Jihoop 저장소의 네이티브 시드를 사용합니다.
 [GitHub 액션](action.yml)은 모듈 시그니처와 네이티브 프로세스, 스레드, 터미널
-공통 API를 지원하는 Jihoop 0.16.1을 사용합니다.
-액션에는 Jihoop Script 0.2.0도 포함됩니다. `@std/testing.jhps`의
+공통 API를 지원하는 Jihoop 0.19.0을 사용합니다.
+액션에는 Jihoop Script 0.5.0도 포함됩니다. `@std/testing.jhps`의
 `check_image`로 Linux, macOS, Windows, WASI 실행 파일을 검사할 수 있습니다.
 패키지 API의 커밋은 `jihoop.lock`에 따로 고정합니다.
 설치한 컴파일러를 선택하려면 `JIHOOP`에 절대 경로를 지정하세요.

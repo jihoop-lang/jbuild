@@ -21,7 +21,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop
-        ref: c7dd2a30c87af0664d8d7646822f1a311b85ca6d # Jihoop 0.16.1
+        ref: 986c2f8cbad4557e11a2dd500cf516cfdabf59ba # Jihoop 0.19.0
         # The compiler, jbuild API and Script runtime have independent locks.
         fetch-depth: 0
         path: out/tools/jihoop
@@ -39,7 +39,7 @@ runs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: jihoop-lang/jihoop-script
-        ref: 92e913fdf127216b3a48f1dcbf29789998cd00b7 # Jihoop Script 0.2.0
+        ref: ea15cd2d7833f1fbe60e7bfd8dfe130e5341ddf3 # Jihoop Script 0.5.0
         path: out/tools/jihoop-script
         persist-credentials: false
     - name: Stage the pinned Script runtime and both standard libraries
@@ -94,5 +94,9 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+        notes=--generate-notes
+        if [[ "$(git cat-file -t "$GITHUB_REF")" = tag ]]; then
+          notes=--notes-from-tag
+        fi
+        gh release create "$GITHUB_REF_NAME" --verify-tag "$notes" \
           out/release/*.tar.gz out/release/*.tar.gz.sha256

@@ -37,9 +37,9 @@ jbuild -C jbuild test --list
 ```
 
 [bootstrap](bootstrap) uses the native seed in the sibling Jihoop checkout.
-The [GitHub Action](action.yml) pins Jihoop 0.16.1 with module signatures
+The [GitHub Action](action.yml) pins Jihoop 0.19.0 with module signatures
 and the shared native process, thread and terminal APIs.
-It also provides Jihoop Script 0.2.0. Use `check_image` from
+It also provides Jihoop Script 0.5.0. Use `check_image` from
 `@std/testing.jhps` to check Linux, macOS, Windows and WASI binaries.
 The package API has its own pin in `jihoop.lock`.
 To select an installed compiler, set `JIHOOP` to its absolute path.
