@@ -1,5 +1,12 @@
 # Build, run and define targets
 
+`jbuild check` checks the manifest entry without running a build target
+or the program. You can also check one file, even without a manifest.
+Try `jbuild check --offline demo.jhp` or `jbuild check words.jhps`.
+Use `--target wasm32` to check for the browser. For Jihoop files, add
+`--lib` for a library, `--goals` to see the goal before each proof step
+or `--ko` to get Korean hints for common errors.
+
 `jbuild build` uses the manifest entry at `-O0` for development and `jbuild run -- ARG ...`
 starts the result in the caller's directory. The extension selects the
 compiler. Try `jbuild build file.jhp -o out/demo`, `jbuild run file.jhps -- ARG`,

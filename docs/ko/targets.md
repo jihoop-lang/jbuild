@@ -1,5 +1,12 @@
 # 빌드, 실행과 추가 작업
 
+`jbuild check`는 빌드 작업이나 프로그램을 실행하지 않고 매니페스트에
+지정한 진입점을 검사합니다. 매니페스트가 없어도 `jbuild check --offline demo.jhp`나
+`jbuild check words.jhps`로 한 파일을 검사할 수 있습니다. 브라우저용 코드를
+검사하려면 `--target wasm32`를 붙이세요. Jihoop 파일은 `--lib`로 라이브러리를
+검사하거나 `--goals`로 각 증명 단계의 목표를 볼 수 있습니다. 흔한 오류에
+한국어 도움말을 보려면 `--ko`를 붙이세요.
+
 `jbuild build`는 개발용으로 매니페스트의 진입점을 `-O0`로 빌드합니다.
 `jbuild run -- 인자 ...`는 호출한 디렉터리에서 결과를 실행합니다.
 확장자에 따라 컴파일러를 선택합니다. `jbuild build file.jhp -o out/demo`,

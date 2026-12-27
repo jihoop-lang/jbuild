@@ -4,6 +4,45 @@ group projects "Build and run real Jihoop and Script packages" {
         env "JIHOOP_SCRIPT" "${script}"
         cwd "${tmp}"
     }
+    test check "Validate an inferred program and a proof without running the build target or the entry" {
+        write "jihoop.jihoop" `package "switch" { entry "switch.jhp" }`
+        write "build.jbuild" `build { exec "false" }`
+        write "switch.jhp" `def flip(on) = !on
+theorem twice(on) -> flip(flip(on)) == on by decide
+println("should not run")`
+        exec "${self}" "check" "--offline" stdout "" stderr ""
+        exec "${self}" "check" "--target" "wasm32" "switch.jhp" stdout "" stderr ""
+        exec "${self}" "check" "--goals" stdout "" diagnostic "goal in twice before decide"
+        exec "test" "!" "-e" "out"
+    }
+    test check-file "Check a standalone library and show the compiler diagnostic code and optional hint" {
+        write "build.jbuild" ""
+        write "math lib.jhp" `pub fn square(n) = n * n`
+        write "typo.jhp" `println(missing)`
+        exec "${self}" "check" "--lib" "math lib.jhp" stdout "" stderr ""
+        exec "${self}" "check" "typo.jhp" status 1 diagnostic "[JH1010]"
+        exec "${self}" "check" "--ko" "typo.jhp" status 1 diagnostic "도움말"
+        exec "test" "!" "-e" "out"
+    }
+    test check-script "Check a Script entry and an invalid file with the Script compiler" {
+        write "jihoop.jihoop" `package "script" { entry "words.jhps" }`
+        write "words.jhps" `fn double(n) = n + n
+println(double(21))`
+        write "bad file.jhps" `println(missing)`
+        exec "${self}" "check" "--offline" stdout "" stderr ""
+        exec "${self}" "check" "bad file.jhps" status 1 diagnostic "unknown name missing"
+        exec "${self}" "check" "--ko" status 2 diagnostic "requires a .jhp entry"
+        exec "test" "!" "-e" "out"
+    }
+    test check-args "Reject build names, outputs, command arguments and absent entries" {
+        write "build.jbuild" `build { exec "false" }`
+        exec "${self}" "check" status 2 diagnostic "no entry"
+        exec "${self}" "check" "build" status 2 diagnostic "jbuild"
+        exec "${self}" "check" "a.jhp" "-o" "out" status 2 diagnostic "jbuild"
+        exec "${self}" "check" "a.jhp" "--" "hi" status 2 diagnostic "jbuild"
+        exec "${self}" "check" "a.jhp" "b.jhp" status 2 diagnostic "jbuild"
+        exec "test" "!" "-e" "out"
+    }
     test native "Use the manifest entry, forwarding argv and exit status" {
         write "jihoop.jihoop" `package "native" { entry "hello world.jhp" }`
         write "hello world.jhp" `import std.io

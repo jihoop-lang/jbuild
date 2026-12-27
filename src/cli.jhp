@@ -1,6 +1,7 @@
 fn usage(fd: i64) -> i64 {
-    put(fd, `jbuild 0.2.0  ·  Jihoop and Jihoop Script
+    put(fd, `jbuild 0.3.0  ·  Jihoop and Jihoop Script
 
+  jbuild [-C DIR] check [FILE] [--offline] [--target ARCH] [--lib] [--ko] [--goals]
   jbuild [-C DIR] build [TARGET | FILE] [-O0 | -O3] [--offline] [--target ARCH] [-o FILE]
   jbuild [-C DIR] run [TARGET | FILE] [-O0 | -O3] [--offline] [-- ARG ...]
   jbuild [-C DIR] stage --dest DIR [--entry FILE] [--name NAME] [--offline] [--target ARCH]
@@ -12,6 +13,8 @@ fn usage(fd: i64) -> i64 {
   jbuild [-C DIR] test --show GROUP/TEST
 
 Read jihoop.jihoop for the entry, build.jbuild for targets and tests.
+check validates source without running a build target or the program.
+Use --lib, --ko or --goals with .jhp files only.
 build and run use the development profile. stage prepares one host installation.
 release (build --release) builds native archives on GitHub Actions version tags only.
 stage --target is for CI installers. Local staging always uses the host.
@@ -39,7 +42,7 @@ fn project_root(a: *Arena, dir: *u8) -> *u8 {
     return dir
 }
 
-fn compile_file(j: *Session, dir: *u8, run: bool, source: *u8, flags: *Words, output: *u8, args: **u8) -> i64 {
+fn compile_file(j: *Session, dir: *u8, action: *u8, source: *u8, flags: *Words, output: *u8, args: **u8) -> i64 {
     let a = j.mem
     let pkg = j.plan.package
     if source == null && pkg == null {
@@ -47,19 +50,30 @@ fn compile_file(j: *Session, dir: *u8, run: bool, source: *u8, flags: *Words, ou
         return 2
     }
     let entry = if source == null { pkg.entry } else { source }
+    if equal(action, "check") && has_suffix(entry, ".jhps") {
+        var k = 0
+        while k < flags.len {
+            let opt = flags.data[k]
+            if equal(opt, "--lib") || equal(opt, "--ko") || equal(opt, "--goals") {
+                problem(null, "this option requires a .jhp entry: ", opt)
+                return 2
+            }
+            k += 1
+        }
+    }
     let tool = compiler_for(j, entry)
     if tool == null { return usage(2) }
     var cmd = zeroed(Words)
     add_word(a, &cmd, tool)
-    add_word(a, &cmd, if run { "run" } else { "build" })
+    add_word(a, &cmd, action)
     var i = 0
     while i < flags.len { add_word(a, &cmd, flags.data[i]); i += 1 }
     if source != null { add_word(a, &cmd, source) }
-    if run {
+    if equal(action, "run") {
         add_word(a, &cmd, "--")
         i = 0
         while args != null && args[i] != null { add_word(a, &cmd, args[i]); i += 1 }
-    } else if output != null || source != null {
+    } else if equal(action, "build") && (output != null || source != null) {
         add_word(a, &cmd, "-o")
         if output != null { add_word(a, &cmd, output) }
         else {
@@ -80,10 +94,12 @@ fn compile_file(j: *Session, dir: *u8, run: bool, source: *u8, flags: *Words, ou
     launch(a, dir, cmd.data, j.env)
 }
 
-fn build_command(j: *Session, dir: *u8, run: bool, n: i64, args: **u8) -> i64 {
+fn build_command(j: *Session, dir: *u8, action: *u8, n: i64, args: **u8) -> i64 {
     let a = j.mem
     let p = j.plan
-    if n == 1 && equal(args[0], "--list") {
+    let run = equal(action, "run")
+    let check = equal(action, "check")
+    if !check && n == 1 && equal(args[0], "--list") {
         var t = p.targets
         while t != null { print(t.name); print("  "); println(t.title); t = t.next }
         return 0
@@ -96,20 +112,25 @@ fn build_command(j: *Session, dir: *u8, run: bool, n: i64, args: **u8) -> i64 {
     while i < n {
         let value = args[i]
         i += 1
-        if equal(value, "--") { break }
-        if !run && equal(value, "-o") && i < n && output == null {
+        if equal(value, "--") {
+            if check { return usage(2) }
+            break
+        }
+        if !run && !check && equal(value, "-o") && i < n && output == null {
             output = args[i]; i += 1
         } else if !run && equal(value, "--target") && i < n {
             add_word(a, &flags, value); add_word(a, &flags, args[i]); i += 1
+        } else if check && (equal(value, "--lib") || equal(value, "--ko") || equal(value, "--goals")) {
+            add_word(a, &flags, value)
         } else if equal(value, "-O0") || equal(value, "-O3") || equal(value, "--offline") ||
                   has_prefix(value, "-march=") { add_word(a, &flags, value) }
         else if name == null && source == null && value[0] != '-' {
             if has_suffix(value, ".jhp") || has_suffix(value, ".jhps") { source = value } else { name = value }
         } else { return usage(2) }
     }
-    if source != null || flags.len != 0 || output != null {
+    if check || source != null || flags.len != 0 || output != null {
         if name != null || (!run && i < n) { return usage(2) }
-        let status = compile_file(j, dir, run, source, &flags, output, args + i)
+        let status = compile_file(j, dir, action, source, &flags, output, args + i)
         if !cleanup(j) { return 1 }
         return status
     }
@@ -140,11 +161,11 @@ fn command(a: *Arena, n: i64, args: **u8, env: **u8) -> i64 {
     if i >= n { return usage(2) }
     let action = args[i]
     i += 1
-    if equal(action, "--version") { println("jbuild 0.2.0"); return 0 }
+    if equal(action, "--version") { println("jbuild 0.3.0"); return 0 }
     if equal(action, "--help") || equal(action, "-h") || equal(action, "help") ||
        (i < n && equal(args[i], "--help")) { return usage(1) }
     let staging = equal(action, "stage") || equal(action, "release")
-    if !staging && !equal(action, "build") && !equal(action, "run") && !equal(action, "test") {
+    if !staging && !equal(action, "check") && !equal(action, "build") && !equal(action, "run") && !equal(action, "test") {
         return usage(2)
     }
     let dir = project_directory(a, base)
@@ -158,5 +179,5 @@ fn command(a: *Arena, n: i64, args: **u8, env: **u8) -> i64 {
     let p = load_plan(a, dir, project_root(a, dir), "", equal(action, "test"))
     if equal(action, "test") { return test_command(p, n - i, args + i, env) }
     let j = session(a, p, env, false, false)
-    return build_command(j, dir, equal(action, "run"), n - i, args + i)
+    return build_command(j, dir, action, n - i, args + i)
 }
