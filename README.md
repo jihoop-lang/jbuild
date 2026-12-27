@@ -1,5 +1,11 @@
 # jbuild
 
+> **Archived.** Build [Jihoop from main](https://github.com/jihoop-lang/jihoop)
+> and use `jihoop build`, `jihoop test` and `jihoop ci`.
+> See [builds and CI](https://github.com/jihoop-lang/jihoop/blob/main/docs/tasks.md) and
+> [writing tests](https://github.com/jihoop-lang/jihoop/blob/main/docs/testing.md) to move your project.
+> The instructions below describe the last standalone version.
+
 [Manual](https://jihoop-lang.github.io/jbuild/) · [한국어](README.ko.md) · [The Jihoop Project](https://jihoop-lang.github.io/)
 
 Build and run [Jihoop](https://github.com/jihoop-lang/jihoop) and

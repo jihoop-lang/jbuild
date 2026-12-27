@@ -1,5 +1,11 @@
 # jbuild
 
+> **보관된 저장소입니다.** [Jihoop의 main 브랜치](https://github.com/jihoop-lang/jihoop)를
+> 빌드하고 `jihoop build`, `jihoop test`, `jihoop ci`를 사용하세요.
+> [빌드와 CI](https://github.com/jihoop-lang/jihoop/blob/main/docs/ko/tasks.md),
+> [테스트 작성법](https://github.com/jihoop-lang/jihoop/blob/main/docs/ko/testing.md)을 참고해 프로젝트를 옮길 수 있습니다.
+> 아래 내용은 마지막 독립 버전을 설명합니다.
+
 [사용 설명서](https://jihoop-lang.github.io/jbuild/ko/) · [English](README.md) · [Jihoop 프로젝트](https://jihoop-lang.github.io/ko/)
 
 [Jihoop](https://github.com/jihoop-lang/jihoop)과
